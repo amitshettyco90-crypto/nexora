@@ -33,7 +33,7 @@ from reportlab.platypus import (
 
 MAX_BYTES = 3 * 1024 * 1024
 TIMEOUT_SEC = 10
-FREE_LIMIT = 3
+UNLIMITED_MODE = True
 DEFAULT_FULL_WORDS = 1800
 HEADERS = {"User-Agent": "Nexora/0.6 (https://github.com/amitshettyco90-crypto/nexora)"}
 
@@ -771,11 +771,9 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# ---------- Session & Real Google OAuth Status ----------
+# ---------- Session & Temporary Unlimited Status ----------
 if "chats" not in st.session_state:
     st.session_state["chats"] = {"PDF": [], "DOC": [], "XLS": []}
-if "guest_used" not in st.session_state:
-    st.session_state["guest_used"] = 0
 if "format_choice" not in st.session_state:
     st.session_state["format_choice"] = "PDF"
 if "show_uploader" not in st.session_state:
@@ -794,11 +792,10 @@ except Exception:
     user_name = ""
     oauth_ready = False
 
-remaining = max(0, FREE_LIMIT - st.session_state["guest_used"])
 status_text = (
     f"Signed in • {user_email or 'Unlimited'}"
     if is_logged_in
-    else f"Guest Mode • {remaining}/{FREE_LIMIT} left"
+    else "Unlimited • Auth paused"
 )
 
 # ---------- Top Bar + Popover Menu (Format & Auth) ----------
@@ -827,6 +824,7 @@ with c_menu:
         st.session_state["format_choice"] = picked
 
         st.divider()
+        st.caption("Free limit temporarily disabled while debugging Google login.")
         if is_logged_in:
             st.caption(f"Account: {user_email or user_name}")
             if st.button("Sign out", use_container_width=True):
@@ -917,9 +915,7 @@ if st.session_state["show_uploader"]:
 
 # ---------- Generation Handler ----------
 if send_clicked:
-    if not is_logged_in and st.session_state["guest_used"] >= FREE_LIMIT:
-        st.error(f"Free guest limit reached ({FREE_LIMIT}/{FREE_LIMIT}). Open ☰ and sign in with Google to continue.")
-    elif not user_msg.strip() and not uploaded:
+    if not user_msg.strip() and not uploaded:
         st.warning("Enter a topic or click 📎 Attach to add files first.")
     else:
         prompt_text = user_msg.strip() or "Uploaded Files Report"
@@ -972,8 +968,6 @@ if send_clicked:
             "file_bytes": fbytes,
             "mime": mime,
         })
-        if not is_logged_in:
-            st.session_state["guest_used"] += 1
         st.session_state["show_uploader"] = False
         st.rerun()
 
@@ -1006,5 +1000,3 @@ st.markdown(
     """,
     unsafe_allow_html=True,
 )
-
-
