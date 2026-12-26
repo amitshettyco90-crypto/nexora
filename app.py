@@ -25,13 +25,9 @@ from reportlab.lib.units import inch
 from reportlab.platypus import (
     HRFlowable,
     Image as RLImage,
-    ListFlowable,
-    ListItem,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
-    Table,
-    TableStyle,
 )
 
 try:
@@ -135,4 +131,133 @@ def extract_topic_and_words(prompt: str) -> tuple[str, int]:
 
 
 def extract_urls_from_text(text: str) -> list[str]:
-    found = re.findall(r"https?://[^\s
+    found = re.findall(r"https?://[^\s\]\)\"'<>]+", text or "")
+    seen, out = set(), []
+    for u in found:
+        u = u.rstrip(".,;:")
+        if u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out[:6]
+
+
+def parse_wiki_sections(raw_extract: str) -> list[dict]:
+    sections, cur_heading, cur_paras = [], "Overview", []
+    for line in (raw_extract or "").splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m = re.match(r"^={2,4}\s*(.+?)\s*={2,4}$", s)
+        if m:
+            if cur_paras and cur_heading.lower() not in SKIP_SECTIONS:
+                sections.append({"heading": clean_text(cur_heading), "paragraphs": cur_paras})
+            cur_heading = m.group(1).strip()
+            cur_paras = []
+        else:
+            cleaned = clean_text(s)
+            if len(cleaned.split()) >= 6:
+                cur_paras.append(cleaned)
+    if cur_paras and cur_heading.lower() not in SKIP_SECTIONS:
+        sections.append({"heading": clean_text(cur_heading), "paragraphs": cur_paras})
+    return sections
+
+
+def trim_sections_to_words(sections: list[dict], max_words: int) -> list[dict]:
+    if max_words <= 0:
+        return sections
+    out, total = [], 0
+    for sec in sections:
+        if total >= max_words:
+            break
+        kept = []
+        for p in sec["paragraphs"]:
+            if total >= max_words:
+                break
+            pw = len(p.split())
+            if total + pw <= max_words:
+                kept.append(p)
+                total += pw
+            else:
+                rem = max(0, max_words - total)
+                if rem >= 12:
+                    kept.append(" ".join(p.split()[:rem]).rstrip(".,;:") + ".")
+                    total += rem
+                break
+        if kept:
+            out.append({"heading": sec["heading"], "paragraphs": kept})
+    return out
+
+
+def fetch_wikipedia_main(topic: str) -> list[dict]:
+    try:
+        r = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "list": "search", "srsearch": topic, "srlimit": 2, "format": "json"},
+            headers=HEADERS,
+            timeout=TIMEOUT_SEC,
+        )
+        r.raise_for_status()
+        hits = r.json().get("query", {}).get("search", [])
+        if not hits:
+            return []
+        top_title = hits[0].get("title", "")
+        pr = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "prop": "extracts|info", "explaintext": True, "inprop": "url", "titles": top_title, "format": "json"},
+            headers=HEADERS,
+            timeout=TIMEOUT_SEC,
+        )
+        pr.raise_for_status()
+        for page in pr.json().get("query", {}).get("pages", {}).values():
+            sections = parse_wiki_sections((page.get("extract") or "").strip())
+            if sections:
+                url = page.get("fullurl") or f"https://en.wikipedia.org/wiki/{quote_plus(top_title.replace(' ', '_'))}"
+                return [{"title": top_title, "url": url, "ok": True, "sections": sections}]
+    except Exception:
+        return []
+    return []
+
+
+def extract_page(url: str) -> dict:
+    try:
+        resp = requests.get(url, timeout=TIMEOUT_SEC, headers=HEADERS, stream=True)
+        resp.raise_for_status()
+        if "text/html" not in resp.headers.get("Content-Type", "").lower():
+            return {"ok": False}
+        raw = resp.raw.read(MAX_BYTES + 1, decode_content=True)
+        if len(raw) > MAX_BYTES:
+            return {"ok": False}
+        html = raw.decode(resp.encoding or "utf-8", errors="replace")
+        meta = trafilatura.extract_metadata(html)
+        title = clean_text((meta.title if meta and meta.title else url).strip())
+        text = trafilatura.extract(html, include_links=False, include_tables=False) or ""
+        paras = [clean_text(p) for p in text.splitlines() if len(p.strip().split()) >= 5]
+        if not paras:
+            return {"ok": False}
+        return {"title": title, "url": url, "ok": True, "sections": [{"heading": "Extracted Content", "paragraphs": paras}]}
+    except Exception:
+        return {"ok": False}
+
+
+def unpack_uploads(uploaded_files):
+    images, csvs, notes = [], [], []
+    if not uploaded_files:
+        return images, csvs, notes
+
+    def handle_one(name: str, data: bytes):
+        low = name.lower()
+        if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
+            images.append((name, data))
+        elif low.endswith(".csv"):
+            csvs.append((name, data))
+        elif low.endswith((".txt", ".md")):
+            txt = clean_text(data.decode("utf-8", errors="replace"))
+            if txt:
+                notes.append(f"{name}: {txt}")
+
+    for f in uploaded_files:
+        data = f.getvalue()
+        if f.name.lower().endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    for info in z
