@@ -1,5 +1,6 @@
 import base64
 import csv
+import hashlib
 import io
 import os
 import re
@@ -14,6 +15,7 @@ from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 import requests
 import streamlit as st
+import streamlit.components.v1 as components
 import trafilatura
 from docx import Document
 from docx.shared import Inches, RGBColor
@@ -297,9 +299,18 @@ def _render_pdf_pages(data: bytes, name: str, scale: float = 1.6) -> tuple[list[
     return out, errs
 
 
-def analyze_and_extract_media(uploaded_files) -> tuple[list[tuple[str, Image.Image, str]], list[dict], list[str]]:
-    """Analyze uploads (PDF, ZIP, nested ZIP/PDF, images), extract all images, and return manifest."""
-    extracted = []
+def _snapshot_uploads(uploaded_files) -> tuple[tuple[str, bytes], ...]:
+    snap = []
+    for f in uploaded_files or []:
+        name = getattr(f, "name", "upload")
+        data = f.getvalue()
+        snap.append((name, data))
+    return tuple(snap)
+
+
+@st.cache_data(show_spinner=False)
+def _cached_extract_payload(snapshot: tuple[tuple[str, bytes], ...]):
+    extracted_pngs = []
     manifest = []
     errors = []
 
@@ -310,7 +321,9 @@ def analyze_and_extract_media(uploaded_files) -> tuple[list[tuple[str, Image.Ima
                 im = Image.open(io.BytesIO(raw))
                 im.load()
                 rgb = im.convert("RGB")
-                extracted.append((label, rgb, source_kind))
+                buf = io.BytesIO()
+                rgb.save(buf, format="PNG", optimize=True)
+                extracted_pngs.append((label, buf.getvalue(), source_kind))
                 manifest.append({"source": label, "type": source_kind, "status": "Extracted", "size": f"{rgb.width}x{rgb.height}"})
             except Exception as e:
                 errors.append(f"{label}: image read failed ({e})")
@@ -320,7 +333,9 @@ def analyze_and_extract_media(uploaded_files) -> tuple[list[tuple[str, Image.Ima
             errors.extend(p_errs)
             if pages:
                 for p_label, rgb, p_kind in pages:
-                    extracted.append((p_label, rgb, p_kind))
+                    buf = io.BytesIO()
+                    rgb.save(buf, format="PNG", optimize=True)
+                    extracted_pngs.append((p_label, buf.getvalue(), p_kind))
                     manifest.append({"source": p_label, "type": p_kind, "status": "Extracted", "size": f"{rgb.width}x{rgb.height}"})
             else:
                 manifest.append({"source": label, "type": "PDF", "status": "Failed", "size": "-"})
@@ -339,13 +354,22 @@ def analyze_and_extract_media(uploaded_files) -> tuple[list[tuple[str, Image.Ima
             except Exception as e:
                 errors.append(f"{label}: zip open failed ({e})")
 
-    for f in uploaded_files or []:
-        name = getattr(f, "name", "upload")
-        data = f.getvalue()
+    for name, data in snapshot:
         low = name.lower()
         if low.endswith((".png", ".jpg", ".jpeg", ".webp", ".pdf", ".zip")):
             inspect_blob(name, data, "Upload")
 
+    return extracted_pngs, manifest, errors
+
+
+def analyze_and_extract_media(uploaded_files):
+    snap = _snapshot_uploads(uploaded_files)
+    png_items, manifest, errors = _cached_extract_payload(snap)
+    extracted = []
+    for label, png_bytes, kind in png_items:
+        im = Image.open(io.BytesIO(png_bytes))
+        im.load()
+        extracted.append((label, im.convert("RGB"), kind))
     return extracted, manifest, errors
 
 
@@ -374,8 +398,24 @@ def unpack_uploads(uploaded_files):
     return images, csvs, notes
 
 
-def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple[bytes, dict]:
-    items, manifest, errors = analyze_and_extract_media(uploaded_files)
+def _snapshot_digest(snapshot: tuple[tuple[str, bytes], ...]) -> str:
+    h = hashlib.sha256()
+    for name, data in snapshot:
+        h.update(name.encode("utf-8", errors="replace"))
+        h.update(str(len(data)).encode("ascii"))
+        h.update(hashlib.sha256(data).digest())
+    return h.hexdigest()
+
+
+@st.cache_data(show_spinner=False)
+def _cached_upi_excel(digest: str, snapshot: tuple[tuple[str, bytes], ...], max_w: int = 180, max_h: int = 320):
+    _ = digest
+    png_items, manifest, errors = _cached_extract_payload(snapshot)
+    items = []
+    for label, png_bytes, kind in png_items:
+        im = Image.open(io.BytesIO(png_bytes))
+        im.load()
+        items.append((label, im.convert("RGB"), kind))
 
     grouped = defaultdict(list)
     rows_meta = []
@@ -465,6 +505,12 @@ def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple
     }
 
 
+def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple[bytes, dict]:
+    snap = _snapshot_uploads(uploaded_files)
+    digest = _snapshot_digest(snap)
+    return _cached_upi_excel(digest, snap, max_w=max_w, max_h=max_h)
+
+
 def build_pdf(title, sources, sections, images, notes) -> bytes:
     buf = io.BytesIO()
     primary = colors.HexColor(f"#{DOC_THEME['primary']}")
@@ -549,6 +595,53 @@ def build_xlsx(title, sections, csvs, notes) -> bytes:
     return buf.getvalue()
 
 
+def inject_composer_autosize():
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = window.parent ? window.parent.document : document;
+            const MIN_H = 44, MAX_H = 220;
+
+            function resize(ta) {
+                ta.style.height = MIN_H + "px";
+                const next = Math.min(MAX_H, Math.max(MIN_H, ta.scrollHeight));
+                ta.style.height = next + "px";
+                ta.style.overflowY = ta.scrollHeight > MAX_H ? "auto" : "hidden";
+            }
+
+            function bind() {
+                const form = doc.querySelector('div[data-testid="stForm"]');
+                if (!form) return;
+                const ta = form.querySelector('textarea');
+                const btn = form.querySelector('button[kind="formSubmit"], button[type="submit"]');
+                if (!ta || ta.dataset.nexBound) return;
+                ta.dataset.nexBound = "1";
+                resize(ta);
+
+                ta.addEventListener("input", () => resize(ta));
+                ta.addEventListener("keydown", (e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+                        e.preventDefault();
+                        if (btn) btn.click();
+                    }
+                });
+
+                const obs = new MutationObserver(() => {
+                    if (ta.value === "") resize(ta);
+                });
+                obs.observe(ta, { attributes: true, attributeFilter: ["value"] });
+            }
+
+            bind();
+            new MutationObserver(bind).observe(doc.body, { childList: true, subtree: true });
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
 st.set_page_config(page_title="NEXORA", page_icon="✦", layout="wide")
 
 if "chats" not in st.session_state:
@@ -579,9 +672,14 @@ st.markdown(
     ".nex-sub { color: #CBD5E1; letter-spacing: 0.2em; font-size: 0.9rem; margin-top: 0.35rem; }"
     ".nex-cards-wrap { margin-top: 1.1rem; }"
     ".nex-pillbar { display: flex; justify-content: center; gap: 1.4rem; margin-top: 1.35rem; font-size: 0.78rem; letter-spacing: 0.24em; color: #93C5FD; flex-wrap: wrap; }"
-    "div[data-testid='stForm'] { background: rgba(10, 22, 48, 0.85); border: 1px solid rgba(125,211,252,0.55); border-radius: 24px; padding: 0.55rem 0.9rem; box-shadow: 0 0 24px rgba(59,130,246,0.32); }"
-    "div[data-testid='stForm'] textarea { background: transparent !important; color: #F8FAFC !important; border: none !important; resize: none; line-height: 1.45; min-height: 44px; max-height: 160px; overflow-y: auto; }"
+    "div[data-testid='stForm'] { background: rgba(10, 22, 48, 0.9); border: 1px solid rgba(125,211,252,0.5); border-radius: 26px; padding: 0.45rem 0.65rem 0.45rem 1.05rem; box-shadow: 0 0 28px rgba(59,130,246,0.28); }"
+    "div[data-testid='stForm'] [data-testid='InputInstructions'] { display: none !important; }"
+    "div[data-testid='stForm'] textarea { background: transparent !important; color: #F8FAFC !important; border: none !important; box-shadow: none !important; resize: none !important; line-height: 1.5 !important; transition: height 120ms ease-out; }"
+    "div[data-testid='stForm'] button[kind='formSubmit'] { min-height: 44px !important; border-radius: 999px !important; }"
     "div[data-testid='stButton'] > button { min-height: 68px; border-radius: 16px; background: rgba(10, 24, 54, 0.78); border: 1px solid rgba(147, 197, 253, 0.35); color: #F8FAFC; white-space: pre-line; }"
+    ".nex-msg { border-radius: 16px; padding: 0.85rem 1rem; margin: 0.55rem 0; overflow-wrap: anywhere; border: 1px solid rgba(147,197,253,0.22); }"
+    ".nex-msg-user { background: rgba(30, 58, 138, 0.38); }"
+    ".nex-msg-bot { background: rgba(10, 22, 48, 0.72); }"
     "@media (max-width: 768px) { .nex-title { font-size: 1.8rem; letter-spacing: 0.2em; } div[data-testid='stForm'] { border-radius: 20px; } }"
     "</style>",
     unsafe_allow_html=True,
@@ -610,13 +708,15 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+inject_composer_autosize()
+
 with st.form("nexora_prompt_form", clear_on_submit=True):
     fc1, fc2 = st.columns([8.5, 1.5], vertical_alignment="bottom")
     with fc1:
         prompt = st.text_area(
             "Prompt",
             placeholder="✦  What would you like to do today?",
-            height=52,
+            height=44,
             label_visibility="collapsed",
         )
     with fc2:
@@ -667,7 +767,8 @@ if submitted:
         for f in (uploaded or [])
     )
     if section == "XLS" and uploaded and (upi_mode or has_media):
-        fbytes, info = build_upi_excel(uploaded)
+        with st.spinner("Rendering pages, running OCR, and embedding images..."):
+            fbytes, info = build_upi_excel(uploaded)
         warn_txt = f" Warnings: {'; '.join(info['errors'])}" if info["errors"] else ""
         st.session_state["chats"][section].append({
             "role": "assistant",
@@ -684,32 +785,33 @@ if submitted:
         st.session_state["show_uploader"] = False
         st.rerun()
 
-    images, csvs, notes = unpack_uploads(uploaded)
-    urls = extract_urls_from_text(prompt_clean)
-    topic, req_words = extract_topic_and_words(re.sub(r"https?://\S+", "", prompt_clean))
-    target_words = req_words or DEFAULT_FULL_WORDS
+    with st.spinner("Building report..."):
+        images, csvs, notes = unpack_uploads(uploaded)
+        urls = extract_urls_from_text(prompt_clean)
+        topic, req_words = extract_topic_and_words(re.sub(r"https?://\S+", "", prompt_clean))
+        target_words = req_words or DEFAULT_FULL_WORDS
 
-    sources, all_sections = [], []
-    if urls:
-        for u in urls:
-            r = extract_page(u)
-            if r.get("ok"):
-                sources.append(r)
-                all_sections.extend(r["sections"])
-    elif topic != "Uploaded Files Report":
-        for r in fetch_wikipedia_main(topic):
-            if r.get("ok"):
-                sources.append(r)
-                all_sections.extend(r["sections"])
+        sources, all_sections = [], []
+        if urls:
+            for u in urls:
+                r = extract_page(u)
+                if r.get("ok"):
+                    sources.append(r)
+                    all_sections.extend(r["sections"])
+        elif topic != "Uploaded Files Report":
+            for r in fetch_wikipedia_main(topic):
+                if r.get("ok"):
+                    sources.append(r)
+                    all_sections.extend(r["sections"])
 
-    trimmed = trim_sections_to_words(all_sections, target_words)
-    slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_") or "nexora_report"
-    if section == "PDF":
-        fbytes, fname, mime = build_pdf(topic, sources, trimmed, images, notes), f"{slug}.pdf", "application/pdf"
-    elif section == "DOC":
-        fbytes, fname, mime = build_docx(topic, sources, trimmed, images, notes), f"{slug}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    else:
-        fbytes, fname, mime = build_xlsx(topic, trimmed, csvs, notes), f"{slug}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        trimmed = trim_sections_to_words(all_sections, target_words)
+        slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_") or "nexora_report"
+        if section == "PDF":
+            fbytes, fname, mime = build_pdf(topic, sources, trimmed, images, notes), f"{slug}.pdf", "application/pdf"
+        elif section == "DOC":
+            fbytes, fname, mime = build_docx(topic, sources, trimmed, images, notes), f"{slug}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        else:
+            fbytes, fname, mime = build_xlsx(topic, trimmed, csvs, notes), f"{slug}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     st.session_state["chats"][section].append({
         "role": "assistant",
@@ -723,7 +825,13 @@ if submitted:
 
 for i, item in enumerate(st.session_state["chats"][section]):
     if item["role"] == "user":
-        st.write(f"**You:** {item['text']}")
+        st.markdown(
+            f'<div class="nex-msg nex-msg-user"><strong>You:</strong> {escape(item["text"]).replace(chr(10), "<br>")}</div>',
+            unsafe_allow_html=True,
+        )
     else:
-        st.write(f"**NEXORA:** {item['summary']}")
+        st.markdown(
+            f'<div class="nex-msg nex-msg-bot"><strong>NEXORA:</strong> {escape(item["summary"])}</div>',
+            unsafe_allow_html=True,
+        )
         st.download_button(f"⬇️ Download {item['filename']}", item["file_bytes"], item["filename"], item["mime"], key=f"dl_{section}_{i}")
