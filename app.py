@@ -644,20 +644,50 @@ if "chats" not in st.session_state:
     st.session_state["chats"] = {"PDF": [], "DOC": [], "XLS": []}
 if "guest_used" not in st.session_state:
     st.session_state["guest_used"] = 0
-if "signed_in" not in st.session_state:
-    st.session_state["signed_in"] = False
+
+# ---------- Real Google OAuth Status ----------
+try:
+    is_logged_in = bool(st.user.is_logged_in)
+    user_email = getattr(st.user, "email", "") or ""
+    user_name = getattr(st.user, "name", "") or user_email
+    oauth_ready = True
+except Exception:
+    is_logged_in = False
+    user_email = ""
+    user_name = ""
+    oauth_ready = False
+
 if "show_uploader" not in st.session_state:
     st.session_state["show_uploader"] = False
 
 remaining = max(0, FREE_LIMIT - st.session_state["guest_used"])
-status_label = "Google Account • Unlimited" if st.session_state["signed_in"] else f"Guest Mode • {remaining}/{FREE_LIMIT} free docs left"
+status_label = (
+    f"Signed in as {user_email or 'Google User'} • Unlimited"
+    if is_logged_in
+    else f"Guest Mode • {remaining}/{FREE_LIMIT} free docs left"
+)
+
+# Visible top-right Google Sign-In bar
+top_l, top_r = st.columns([3, 2])
+with top_l:
+    st.caption("Open-source project in active development")
+with top_r:
+    if is_logged_in:
+        if st.button(f"Sign out ({(user_name or 'Account')[:14]})", use_container_width=True):
+            st.logout()
+    else:
+        if st.button("🔐 Sign in with Google", use_container_width=True, type="primary"):
+            if oauth_ready:
+                st.login()
+            else:
+                st.warning("Make sure Authlib>=1.3.2 is in requirements.txt and [auth] Secrets are saved.")
 
 st.markdown(
     f"""
     <div class="nex-hero">
         <div class="nex-logo">NEXORA</div>
         <div class="nex-tag">Research to Reality</div>
-        <div class="nex-pill">{status_label}</div>
+        <div class="nex-pill">{escape(status_label)}</div>
     </div>
     """,
     unsafe_allow_html=True,
@@ -672,14 +702,21 @@ section = st.radio(
 )
 
 with st.sidebar:
-    st.markdown("### ✦ NEXORA v0.5")
-    st.caption("Large readable fonts • Smart topic cleaning • ~4-page default")
+    st.markdown("### ✦ NEXORA v0.6")
+    st.caption("Open-source • Black, White & Navy Galaxy")
     st.divider()
-    if st.session_state["signed_in"]:
-        st.success("Signed in with Google (Unlimited)")
+    if is_logged_in:
+        st.success(f"Signed in: **{user_email or user_name}**\n\nUnlimited documents unlocked!")
+        if st.button("Sign out", key="sb_logout", use_container_width=True):
+            st.logout()
     else:
-        st.info(f"Free guest limit: **{FREE_LIMIT} documents** ({remaining} left).")
-        st.caption("Google OAuth sign-in can be wired up next via Google Cloud Client ID.")
+        st.info(f"Guest limit: **{FREE_LIMIT} free docs** ({remaining} left).")
+        if st.button("Continue with Google", key="sb_login", use_container_width=True, type="primary"):
+            if oauth_ready:
+                st.login()
+            else:
+                st.warning("Check Authlib>=1.3.2 and Streamlit Secrets.")
+    st.caption("Active development build — full source code is public on GitHub.")
     st.divider()
     if st.button("Clear current chat", use_container_width=True):
         st.session_state["chats"][section] = []
@@ -733,7 +770,7 @@ if plus_clicked:
     st.rerun()
 
 if send_clicked:
-    if not st.session_state["signed_in"] and st.session_state["guest_used"] >= FREE_LIMIT:
+    if not is_logged_in and st.session_state["guest_used"] >= FREE_LIMIT:
         st.error(f"Free guest limit reached ({FREE_LIMIT}/{FREE_LIMIT}). Sign in with Google to continue.")
     elif not user_msg.strip() and not uploaded:
         st.warning("Type a topic or tap ➕ to attach a file first.")
@@ -788,7 +825,8 @@ if send_clicked:
             "file_bytes": fbytes,
             "mime": mime,
         })
-        if not st.session_state["signed_in"]:
+        if not is_logged_in:
             st.session_state["guest_used"] += 1
         st.session_state["show_uploader"] = False
         st.rerun()
+
