@@ -1,5 +1,7 @@
+import base64
 import csv
 import io
+import os
 import re
 import zipfile
 from datetime import datetime
@@ -33,7 +35,7 @@ MAX_BYTES = 3 * 1024 * 1024
 TIMEOUT_SEC = 10
 FREE_LIMIT = 3
 DEFAULT_FULL_WORDS = 1800
-HEADERS = {"User-Agent": "Nexora/0.5 (https://github.com/amitshettyco90-crypto/nexora)"}
+HEADERS = {"User-Agent": "Nexora/0.6 (https://github.com/amitshettyco90-crypto/nexora)"}
 
 DOC_THEME = {
     "primary": "1E3A8A",
@@ -49,6 +51,20 @@ SKIP_SECTIONS = {
     "notes", "sources", "bibliography", "citations", "gallery",
     "notes and references", "footnotes", "explanatory notes",
 }
+
+
+def load_bg_data_uri(path: str = "7eb1de9d2ca2fef07c1c689fa7ccf543.jpg") -> str:
+    candidates = [path, "assets/nexora_bg.png", "assets/nexora_bg.jpg", "nexora_bg.png", "nexora_bg.jpg"]
+    chosen = next((p for p in candidates if os.path.exists(p)), "")
+    if not chosen:
+        return ""
+    try:
+        with open(chosen, "rb") as f:
+            b64 = base64.b64encode(f.read()).decode("ascii")
+        mime = "image/png" if chosen.lower().endswith(".png") else "image/jpeg"
+        return f"data:{mime};base64,{b64}"
+    except Exception:
+        return ""
 
 
 def extract_topic_and_words(prompt: str) -> tuple[str, int]:
@@ -585,67 +601,188 @@ def build_xlsx(title: str, sources: list[dict], sections: list[dict], stats: lis
     return buf.getvalue()
 
 
-# ---------- Galaxy UI (Black, White & Navy Blue) ----------
+# ---------- Mockup-Inspired Cosmic UI ----------
 st.set_page_config(page_title="NEXORA", page_icon="✦", layout="centered")
+
+bg_uri = load_bg_data_uri()
+bg_layer = f'url("{bg_uri}") center / cover no-repeat fixed,' if bg_uri else ""
+
 st.markdown(
-    """
+    f"""
     <style>
-    @keyframes galaxyDrift {
-        0% { background-position: 0% 0%, 100% 100%, 50% 50%; }
-        50% { background-position: 100% 40%, 0% 60%, 55% 45%; }
-        100% { background-position: 0% 0%, 100% 100%, 50% 50%; }
-    }
-    @keyframes starMove {
-        from { transform: translateY(0px); }
-        to { transform: translateY(-160px); }
-    }
-    .stApp {
+    .stApp {{
         background:
-            radial-gradient(ellipse at 20% 25%, rgba(30, 58, 138, 0.48), transparent 55%),
-            radial-gradient(ellipse at 80% 75%, rgba(15, 23, 42, 0.85), transparent 60%),
-            linear-gradient(160deg, #000000 0%, #050b1f 50%, #0a1433 100%);
-        background-size: 160% 160%, 160% 160%, 100% 100%;
-        animation: galaxyDrift 22s ease-in-out infinite;
+            linear-gradient(180deg, rgba(3, 7, 18, 0.72) 0%, rgba(5, 13, 36, 0.80) 55%, rgba(2, 5, 15, 0.92) 100%),
+            {bg_layer}
+            radial-gradient(ellipse at 50% 42%, rgba(56, 189, 248, 0.16), transparent 58%),
+            linear-gradient(165deg, #000000 0%, #050b1f 55%, #09132e 100%);
+        color: #F8FAFC;
+    }}
+    .block-container {{
+        max-width: 720px;
+        padding-top: 1.1rem;
+        padding-bottom: 2.6rem;
+    }}
+    .nex-brand {{
+        display: flex;
+        align-items: center;
+        gap: 0.65rem;
+        font-weight: 700;
+        letter-spacing: 0.2em;
         color: #FFFFFF;
-    }
-    .stApp::before {
-        content: "";
-        position: fixed;
-        inset: 0;
-        pointer-events: none;
-        background-image:
-            radial-gradient(1.5px 1.5px at 20px 30px, #FFFFFF, transparent),
-            radial-gradient(1px 1px at 90px 120px, #93C5FD, transparent),
-            radial-gradient(1.5px 1.5px at 170px 60px, #FFFFFF, transparent),
-            radial-gradient(1px 1px at 250px 140px, #BFDBFE, transparent),
-            radial-gradient(2px 2px at 310px 80px, #FFFFFF, transparent),
-            radial-gradient(1px 1px at 60px 190px, #DBEAFE, transparent);
-        background-size: 340px 220px;
-        opacity: 0.65;
-        animation: starMove 28s linear infinite;
-        z-index: 0;
-    }
-    .block-container { position: relative; z-index: 1; padding-top: 1.4rem; padding-bottom: 2.5rem; max-width: 760px; }
-    .nex-hero { text-align: center; padding: 0.5rem 0 0.8rem 0; }
-    .nex-logo { font-size: 2.6rem; font-weight: 800; letter-spacing: 0.22em; color: #FFFFFF; text-shadow: 0 0 24px rgba(59, 130, 246, 0.55); margin: 0; }
-    .nex-tag { font-size: 0.8rem; letter-spacing: 0.14em; text-transform: uppercase; color: #93C5FD; margin-top: 0.25rem; }
-    .nex-pill { display: inline-block; padding: 0.22rem 0.7rem; border-radius: 999px; background: rgba(30, 58, 138, 0.45); border: 1px solid rgba(147, 197, 253, 0.35); color: #E2E8F0; font-size: 0.78rem; margin-top: 0.45rem; }
-    div[data-testid="stRadio"] > div { display: flex; justify-content: center; gap: 0.5rem; }
-    div[data-testid="stRadio"] label { background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(147, 197, 253, 0.28); border-radius: 999px; padding: 0.4rem 1.05rem; color: #FFFFFF !important; font-weight: 600; }
-    .nex-msg { background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(147, 197, 253, 0.22); border-radius: 14px; padding: 0.85rem 1rem; margin-bottom: 0.7rem; color: #F8FAFC; }
-    .nex-msg-user { background: rgba(30, 58, 138, 0.55); border-color: rgba(147, 197, 253, 0.4); }
-    div.stButton > button, div.stDownloadButton > button { border-radius: 12px; font-weight: 700; }
+        font-size: 1.05rem;
+    }}
+    .nex-brand-mark {{
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(37, 99, 235, 0.25);
+        border: 1px solid rgba(147, 197, 253, 0.45);
+        box-shadow: 0 0 18px rgba(59, 130, 246, 0.45);
+        font-style: italic;
+        font-size: 1rem;
+    }}
+    .nex-status-pill {{
+        padding: 0.38rem 0.9rem;
+        border-radius: 999px;
+        background: rgba(15, 23, 42, 0.75);
+        border: 1px solid rgba(125, 211, 252, 0.35);
+        color: #E2E8F0;
+        font-size: 0.82rem;
+        font-weight: 600;
+        white-space: nowrap;
+        box-shadow: 0 0 16px rgba(37, 99, 235, 0.22);
+    }}
+    .nex-hero {{
+        text-align: center;
+        padding: 0.6rem 0 1.25rem 0;
+    }}
+    .nex-kicker {{
+        font-size: 0.76rem;
+        letter-spacing: 0.34em;
+        color: #CBD5E1;
+        text-transform: uppercase;
+        margin-bottom: 0.45rem;
+    }}
+    .nex-hero-title {{
+        font-family: Georgia, "Times New Roman", serif;
+        font-size: clamp(2.6rem, 7vw, 4.1rem);
+        font-weight: 500;
+        letter-spacing: 0.14em;
+        line-height: 1.05;
+        color: #FFFFFF;
+        text-shadow: 0 0 28px rgba(96, 165, 250, 0.6), 0 4px 24px rgba(0, 0, 0, 0.85);
+        margin: 0;
+    }}
+    .nex-subbar {{
+        margin-top: 0.65rem;
+        font-size: 0.92rem;
+        letter-spacing: 0.16em;
+        color: #DBEAFE;
+    }}
+    .nex-tagline {{
+        margin-top: 0.75rem;
+        font-family: Georgia, "Times New Roman", serif;
+        font-style: italic;
+        font-size: 1.25rem;
+        color: #E2E8F0;
+        text-shadow: 0 0 14px rgba(59, 130, 246, 0.45);
+    }}
+    .nex-drop-hint {{
+        border: 1.5px dashed rgba(147, 197, 253, 0.42);
+        border-radius: 16px;
+        background: rgba(9, 18, 42, 0.66);
+        padding: 0.95rem 1.1rem;
+        text-align: center;
+        color: #E2E8F0;
+        margin: 0.65rem 0 0.85rem 0;
+    }}
+    .nex-drop-hint small {{
+        display: block;
+        color: #94A3B8;
+        margin-top: 0.15rem;
+    }}
+    .nex-features {{
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.65rem;
+        margin-top: 1.25rem;
+    }}
+    @media (max-width: 640px) {{
+        .nex-features {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    }}
+    .nex-feat {{
+        background: rgba(8, 16, 38, 0.76);
+        border: 1px solid rgba(147, 197, 253, 0.25);
+        border-radius: 14px;
+        padding: 0.85rem 0.65rem;
+        text-align: center;
+        backdrop-filter: blur(8px);
+    }}
+    .nex-feat-icon {{ font-size: 1.25rem; margin-bottom: 0.3rem; }}
+    .nex-feat-title {{ font-size: 0.86rem; font-weight: 700; color: #FFFFFF; }}
+    .nex-feat-desc {{ font-size: 0.74rem; color: #94A3B8; margin-top: 0.2rem; line-height: 1.25; }}
+    .nex-msg {{
+        background: rgba(10, 20, 46, 0.82);
+        border: 1px solid rgba(147, 197, 253, 0.28);
+        border-radius: 16px;
+        padding: 0.9rem 1.05rem;
+        margin-bottom: 0.75rem;
+        color: #F8FAFC;
+    }}
+    .nex-msg-user {{
+        background: rgba(30, 58, 138, 0.55);
+        border-color: rgba(147, 197, 253, 0.45);
+    }}
+    .nex-footer {{
+        text-align: center;
+        margin-top: 1.6rem;
+        font-size: 0.75rem;
+        letter-spacing: 0.28em;
+        color: #94A3B8;
+        text-transform: uppercase;
+    }}
+    div[data-testid="stForm"] {{
+        background: rgba(10, 22, 52, 0.74);
+        border: 1px solid rgba(125, 211, 252, 0.45);
+        border-radius: 20px;
+        padding: 1rem 1rem 0.85rem 1rem;
+        box-shadow: 0 0 28px rgba(37, 99, 235, 0.28), inset 0 0 18px rgba(96, 165, 250, 0.12);
+    }}
+    div[data-testid="stFormSubmitButton"] > button[kind="primary"] {{
+        width: 100%;
+        border-radius: 999px !important;
+        padding: 0.72rem 1.2rem !important;
+        font-size: 1.05rem !important;
+        font-weight: 700 !important;
+        background: linear-gradient(90deg, #1d4ed8 0%, #3b82f6 50%, #1d4ed8 100%) !important;
+        border: 1px solid rgba(191, 219, 254, 0.65) !important;
+        box-shadow: 0 0 24px rgba(59, 130, 246, 0.55) !important;
+    }}
+    div.stDownloadButton > button {{
+        border-radius: 14px !important;
+        font-weight: 700 !important;
+    }}
     </style>
     """,
     unsafe_allow_html=True,
 )
 
+# ---------- Session & Real Google OAuth Status ----------
 if "chats" not in st.session_state:
     st.session_state["chats"] = {"PDF": [], "DOC": [], "XLS": []}
 if "guest_used" not in st.session_state:
     st.session_state["guest_used"] = 0
+if "format_choice" not in st.session_state:
+    st.session_state["format_choice"] = "PDF"
+if "show_uploader" not in st.session_state:
+    st.session_state["show_uploader"] = False
+if "show_about" not in st.session_state:
+    st.session_state["show_about"] = False
 
-# ---------- Real Google OAuth Status ----------
 try:
     is_logged_in = bool(st.user.is_logged_in)
     user_email = getattr(st.user, "email", "") or ""
@@ -657,80 +794,79 @@ except Exception:
     user_name = ""
     oauth_ready = False
 
-if "show_uploader" not in st.session_state:
-    st.session_state["show_uploader"] = False
-
 remaining = max(0, FREE_LIMIT - st.session_state["guest_used"])
-status_label = (
-    f"Signed in as {user_email or 'Google User'} • Unlimited"
+status_text = (
+    f"Signed in • {user_email or 'Unlimited'}"
     if is_logged_in
-    else f"Guest Mode • {remaining}/{FREE_LIMIT} free docs left"
+    else f"Guest Mode • {remaining}/{FREE_LIMIT} left"
 )
 
-# Visible top-right Google Sign-In bar
-top_l, top_r = st.columns([3, 2])
-with top_l:
-    st.caption("Open-source project in active development")
-with top_r:
-    if is_logged_in:
-        if st.button(f"Sign out ({(user_name or 'Account')[:14]})", use_container_width=True):
-            st.logout()
-    else:
-        if st.button("🔐 Sign in with Google", use_container_width=True, type="primary"):
-            if oauth_ready:
-                st.login()
-            else:
-                st.warning("Make sure Authlib>=1.3.2 is in requirements.txt and [auth] Secrets are saved.")
+# ---------- Top Bar + Popover Menu (Format & Auth) ----------
+c_brand, c_pill, c_menu = st.columns([5.2, 3.1, 1.4], vertical_alignment="center")
+with c_brand:
+    st.markdown(
+        '<div class="nex-brand"><span class="nex-brand-mark">N</span><span>NEXORA</span></div>',
+        unsafe_allow_html=True,
+    )
+with c_pill:
+    st.markdown(f'<div class="nex-status-pill">⚡ {escape(status_text)}</div>', unsafe_allow_html=True)
+with c_menu:
+    with st.popover("☰", use_container_width=True):
+        st.markdown("**Document Format**")
+        picked = st.radio(
+            "Document Format",
+            ["PDF", "DOC", "XLS"],
+            index=["PDF", "DOC", "XLS"].index(st.session_state["format_choice"]),
+            format_func=lambda x: {
+                "PDF": "📕 PDF (.pdf)",
+                "DOC": "📘 Word (.docx)",
+                "XLS": "📗 Excel (.xlsx)",
+            }[x],
+            label_visibility="collapsed",
+        )
+        st.session_state["format_choice"] = picked
 
+        st.divider()
+        if is_logged_in:
+            st.caption(f"Account: {user_email or user_name}")
+            if st.button("Sign out", use_container_width=True):
+                st.logout()
+        else:
+            if st.button("🔐 Sign in with Google", use_container_width=True, type="primary"):
+                if oauth_ready:
+                    st.login()
+                else:
+                    st.warning("Configure Authlib>=1.3.2 and [auth] Secrets.")
+
+        if st.button("ℹ️ About NEXORA", use_container_width=True):
+            st.session_state["show_about"] = not st.session_state["show_about"]
+        if st.button("🗑️ Clear chat", use_container_width=True):
+            st.session_state["chats"][st.session_state["format_choice"]] = []
+            st.rerun()
+
+section = st.session_state["format_choice"]
+
+# ---------- Hero ----------
 st.markdown(
-    f"""
+    """
     <div class="nex-hero">
-        <div class="nex-logo">NEXORA</div>
-        <div class="nex-tag">Research to Reality</div>
-        <div class="nex-pill">{escape(status_label)}</div>
+        <div class="nex-kicker">Research to Reality</div>
+        <h1 class="nex-hero-title">NEXØRA</h1>
+        <div class="nex-subbar">Search &nbsp;•&nbsp; Research &nbsp;•&nbsp; Generate</div>
+        <div class="nex-tagline">Turn any topic into professional documents.</div>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-section = st.radio(
-    "Workspace",
-    ["PDF", "DOC", "XLS"],
-    format_func=lambda x: {"PDF": "📕 PDF", "DOC": "📄 Document", "XLS": "📊 XLS"}[x],
-    horizontal=True,
-    label_visibility="collapsed",
-)
+if st.session_state["show_about"]:
+    st.markdown(
+        '<div class="nex-msg"><b>About NEXORA:</b> Researches topics via Wikipedia or supplied URLs, merges optional notes/CSVs/images, and exports formatted <b>PDF</b>, <b>DOCX</b>, and <b>XLSX</b> files.</div>',
+        unsafe_allow_html=True,
+    )
 
-with st.sidebar:
-    st.markdown("### ✦ NEXORA v0.6")
-    st.caption("Open-source • Black, White & Navy Galaxy")
-    st.divider()
-    if is_logged_in:
-        st.success(f"Signed in: **{user_email or user_name}**\n\nUnlimited documents unlocked!")
-        if st.button("Sign out", key="sb_logout", use_container_width=True):
-            st.logout()
-    else:
-        st.info(f"Guest limit: **{FREE_LIMIT} free docs** ({remaining} left).")
-        if st.button("Continue with Google", key="sb_login", use_container_width=True, type="primary"):
-            if oauth_ready:
-                st.login()
-            else:
-                st.warning("Check Authlib>=1.3.2 and Streamlit Secrets.")
-    st.caption("Active development build — full source code is public on GitHub.")
-    st.divider()
-    if st.button("Clear current chat", use_container_width=True):
-        st.session_state["chats"][section] = []
-        st.rerun()
-
+# ---------- Chat / Downloads ----------
 history = st.session_state["chats"][section]
-if not history:
-    tips = {
-        "PDF": "Ask naturally — e.g. <b>\"make me a pdf on World War 2\"</b> (~4 pages, big fonts, headings &amp; stats) or specify a word count like <b>\"200 words on AI\"</b>.",
-        "DOC": "Ask for any topic to build a clean, editable <b>Word (.docx)</b> report with headings and key figures.",
-        "XLS": "Ask for any topic or tap <b>➕</b> to attach CSV / .zip files for a formatted <b>Excel (.xlsx)</b> workbook.",
-    }
-    st.markdown(f'<div class="nex-msg">{tips[section]}</div>', unsafe_allow_html=True)
-
 for idx, item in enumerate(history):
     if item["role"] == "user":
         st.markdown(f'<div class="nex-msg nex-msg-user"><b>You:</b> {escape(item["text"])}</div>', unsafe_allow_html=True)
@@ -745,35 +881,46 @@ for idx, item in enumerate(history):
             use_container_width=True,
         )
 
-st.write("")
-if st.session_state["show_uploader"]:
-    uploaded = st.file_uploader(
-        "Attach images, CSV, TXT, or .zip archives",
-        type=["png", "jpg", "jpeg", "csv", "txt", "md", "zip"],
-        accept_multiple_files=True,
-        key=f"upl_{section}",
-    )
-else:
-    uploaded = []
-
+# ---------- Composer Form ----------
 with st.form(key=f"composer_{section}", clear_on_submit=True):
-    c_plus, c_input, c_send = st.columns([1, 7, 1.6])
-    with c_plus:
-        plus_clicked = st.form_submit_button("➕", help="Attach files, images or .zip")
-    with c_input:
-        user_msg = st.text_input("Message", placeholder=f"Ask NEXORA to build a {section} on any topic...", label_visibility="collapsed")
-    with c_send:
-        send_clicked = st.form_submit_button("Send", type="primary", use_container_width=True)
+    user_msg = st.text_area(
+        "Prompt",
+        height=92,
+        placeholder='✦ Ask naturally — e.g. "make me a pdf on World War 2" or specify a word count like "200 words on AI".',
+        label_visibility="collapsed",
+    )
+    c_attach, c_fmt = st.columns([2.4, 7.6], vertical_alignment="center")
+    with c_attach:
+        toggle_upload = st.form_submit_button("📎 Attach", use_container_width=True)
+    with c_fmt:
+        st.caption(f"Format: **{section}** • Press Send to generate")
+    send_clicked = st.form_submit_button("✦  Send  →", type="primary", use_container_width=True)
 
-if plus_clicked:
+if toggle_upload:
     st.session_state["show_uploader"] = not st.session_state["show_uploader"]
     st.rerun()
 
+# ---------- Optional Uploader Dropzone ----------
+uploaded = []
+if st.session_state["show_uploader"]:
+    st.markdown(
+        '<div class="nex-drop-hint">☁️ <b>Upload additional files (images, CSV, TXT, MD, ZIP)</b><small>Optional • Up to 3 MB per extracted entry</small></div>',
+        unsafe_allow_html=True,
+    )
+    uploaded = st.file_uploader(
+        "Upload files",
+        type=["png", "jpg", "jpeg", "csv", "txt", "md", "zip"],
+        accept_multiple_files=True,
+        key=f"upl_{section}",
+        label_visibility="collapsed",
+    )
+
+# ---------- Generation Handler ----------
 if send_clicked:
     if not is_logged_in and st.session_state["guest_used"] >= FREE_LIMIT:
-        st.error(f"Free guest limit reached ({FREE_LIMIT}/{FREE_LIMIT}). Sign in with Google to continue.")
+        st.error(f"Free guest limit reached ({FREE_LIMIT}/{FREE_LIMIT}). Open ☰ and sign in with Google to continue.")
     elif not user_msg.strip() and not uploaded:
-        st.warning("Type a topic or tap ➕ to attach a file first.")
+        st.warning("Enter a topic or click 📎 Attach to add files first.")
     else:
         prompt_text = user_msg.strip() or "Uploaded Files Report"
         st.session_state["chats"][section].append({"role": "user", "text": prompt_text})
@@ -829,4 +976,35 @@ if send_clicked:
             st.session_state["guest_used"] += 1
         st.session_state["show_uploader"] = False
         st.rerun()
+
+# ---------- Feature Cards & Footer ----------
+st.markdown(
+    """
+    <div class="nex-features">
+        <div class="nex-feat">
+            <div class="nex-feat-icon">⚡</div>
+            <div class="nex-feat-title">Fast &amp; Smart</div>
+            <div class="nex-feat-desc">Structured research instantly</div>
+        </div>
+        <div class="nex-feat">
+            <div class="nex-feat-icon">🛡️</div>
+            <div class="nex-feat-title">Trusted Sources</div>
+            <div class="nex-feat-desc">Citations &amp; extracted text</div>
+        </div>
+        <div class="nex-feat">
+            <div class="nex-feat-icon">📄</div>
+            <div class="nex-feat-title">Multiple Formats</div>
+            <div class="nex-feat-desc">PDF, Word &amp; Excel</div>
+        </div>
+        <div class="nex-feat">
+            <div class="nex-feat-icon">💻</div>
+            <div class="nex-feat-title">Session Exports</div>
+            <div class="nex-feat-desc">Direct browser downloads</div>
+        </div>
+    </div>
+    <div class="nex-footer">Powered by Nexora</div>
+    """,
+    unsafe_allow_html=True,
+)
+
 
