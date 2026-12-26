@@ -444,7 +444,6 @@ def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple
 
     ws.freeze_panes = "C2"
 
-    # Manifest tab so the user can audit every extracted page/file & date source
     wm = wb.create_sheet("Extraction Log")
     wm.append(["Source", "Type", "Assigned Date", "Detection Method"])
     for m in rows_meta:
@@ -580,9 +579,10 @@ st.markdown(
     ".nex-sub { color: #CBD5E1; letter-spacing: 0.2em; font-size: 0.9rem; margin-top: 0.35rem; }"
     ".nex-cards-wrap { margin-top: 1.1rem; }"
     ".nex-pillbar { display: flex; justify-content: center; gap: 1.4rem; margin-top: 1.35rem; font-size: 0.78rem; letter-spacing: 0.24em; color: #93C5FD; flex-wrap: wrap; }"
-    "div[data-testid='stForm'] { background: rgba(10, 22, 48, 0.85); border: 1px solid rgba(125,211,252,0.55); border-radius: 999px; padding: 0.45rem 1rem; box-shadow: 0 0 24px rgba(59,130,246,0.32); }"
+    "div[data-testid='stForm'] { background: rgba(10, 22, 48, 0.85); border: 1px solid rgba(125,211,252,0.55); border-radius: 24px; padding: 0.55rem 0.9rem; box-shadow: 0 0 24px rgba(59,130,246,0.32); }"
+    "div[data-testid='stForm'] textarea { background: transparent !important; color: #F8FAFC !important; border: none !important; resize: none; line-height: 1.45; min-height: 44px; max-height: 160px; overflow-y: auto; }"
     "div[data-testid='stButton'] > button { min-height: 68px; border-radius: 16px; background: rgba(10, 24, 54, 0.78); border: 1px solid rgba(147, 197, 253, 0.35); color: #F8FAFC; white-space: pre-line; }"
-    "@media (max-width: 768px) { .nex-title { font-size: 1.8rem; letter-spacing: 0.2em; } div[data-testid='stForm'] { border-radius: 22px; } }"
+    "@media (max-width: 768px) { .nex-title { font-size: 1.8rem; letter-spacing: 0.2em; } div[data-testid='stForm'] { border-radius: 20px; } }"
     "</style>",
     unsafe_allow_html=True,
 )
@@ -611,9 +611,14 @@ st.markdown(
 )
 
 with st.form("nexora_prompt_form", clear_on_submit=True):
-    fc1, fc2 = st.columns([8.5, 1.5], vertical_alignment="center")
+    fc1, fc2 = st.columns([8.5, 1.5], vertical_alignment="bottom")
     with fc1:
-        prompt = st.text_input("Prompt", placeholder="✦  What would you like to do today?", label_visibility="collapsed")
+        prompt = st.text_area(
+            "Prompt",
+            placeholder="✦  What would you like to do today?",
+            height=52,
+            label_visibility="collapsed",
+        )
     with fc2:
         submitted = st.form_submit_button("→", use_container_width=True)
 
