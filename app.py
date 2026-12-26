@@ -11,7 +11,6 @@ import requests
 import streamlit as st
 import trafilatura
 from docx import Document
-from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.shared import Inches, Pt, RGBColor
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from reportlab.lib import colors
@@ -21,6 +20,8 @@ from reportlab.lib.units import inch
 from reportlab.platypus import (
     HRFlowable,
     Image as RLImage,
+    ListFlowable,
+    ListItem,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -31,58 +32,85 @@ from reportlab.platypus import (
 MAX_BYTES = 3 * 1024 * 1024
 TIMEOUT_SEC = 10
 FREE_LIMIT = 3
-HEADERS = {"User-Agent": "Nexora/0.4 (https://github.com/amitshettyco90-crypto/nexora)"}
+DEFAULT_FULL_WORDS = 1800
+HEADERS = {"User-Agent": "Nexora/0.5 (https://github.com/amitshettyco90-crypto/nexora)"}
 
 DOC_THEME = {
     "primary": "1E3A8A",
+    "accent": "2563EB",
     "dark": "0F172A",
     "muted": "475569",
     "light": "EFF6FF",
     "border": "CBD5E1",
 }
 
+SKIP_SECTIONS = {
+    "see also", "references", "external links", "further reading",
+    "notes", "sources", "bibliography", "citations", "gallery",
+    "notes and references", "footnotes", "explanatory notes",
+}
+
+
+def extract_topic_and_words(prompt: str) -> tuple[str, int]:
+    text = prompt.strip()
+    target_words = 0
+
+    m_range = re.search(r"\b(\d{2,4})\s*(?:to|-|–)\s*(\d{2,4})\s*words?\b", text, flags=re.I)
+    if m_range:
+        target_words = min(4000, int(m_range.group(2)))
+        text = text.replace(m_range.group(0), " ")
+    else:
+        m_single = re.search(r"\b(?:in|about|around|of|under|max)?\s*(\d{2,4})\s*words?\b", text, flags=re.I)
+        if m_single:
+            target_words = min(4000, int(m_single.group(1)))
+            text = text.replace(m_single.group(0), " ")
+
+    lead_pattern = re.compile(
+        r"^(?:"
+        r"ah+|oh+|um+|uh+|hey+|hi+|hello+|yo+|bro+|okay+|ok+|well+|please+|pls+|plz+|"
+        r"can\s+you|could\s+you|would\s+you|i\s+want(?:\s+you\s+to)?|i\s+need(?:\s+you\s+to)?|"
+        r"make(?:\s+me)?|create(?:\s+me)?|generate(?:\s+me)?|build(?:\s+me)?|give(?:\s+me)?|"
+        r"write(?:\s+me)?|prepare(?:\s+me)?|tell\s+me|find|search(?:\s+for)?|"
+        r"a|an|the|some|short|long|brief|detailed|good|clean|readable|full|"
+        r"pdf|doc|docx|document|word|xls|xlsx|excel|sheet|spreadsheet|report|brief|summary|essay|notes|info|information|topic|article|project|"
+        r"on|about|of|for|regarding|me"
+        r")\b[\s,.:;-]*",
+        flags=re.I,
+    )
+    prev = None
+    while text != prev:
+        prev = text
+        text = lead_pattern.sub("", text).strip()
+
+    text = re.sub(
+        r"\s+(?:please|pls|plz|bro|thanks|thank you|in\s+pdf|as\s+(?:a\s+)?pdf|as\s+(?:a\s+)?doc(?:x)?|as\s+(?:an?\s+)?xls(?:x)?|for\s+me|topic)\s*$",
+        "",
+        text,
+        flags=re.I,
+    ).strip(" .,:;?!-")
+
+    text = re.sub(r"\s+", " ", text).strip()
+    return (text if text else prompt.strip()), target_words
+
+
+def pdf_safe_text(text: str) -> str:
+    text = re.sub(r"\[\d+\]", "", text)
+    replacements = {
+        "\u2013": "-", "\u2014": " - ", "\u2018": "'", "\u2019": "'",
+        "\u201c": '"', "\u201d": '"', "\u2026": "...", "\u00a0": " ",
+        "\u2212": "-", "\u00d7": "x", "\u2022": "-",
+    }
+    for old, new in replacements.items():
+        text = text.replace(old, new)
+    text = text.encode("latin-1", errors="ignore").decode("latin-1")
+    text = re.sub(r"\(\s*[A-Za-z ]*:\s*[,;/\s]*\)", "", text)
+    text = re.sub(r"\(\s*\)", "", text)
+    text = re.sub(r"\s{2,}", " ", text)
+    return text.strip()
+
 
 def clean_text(text: str) -> str:
-    text = re.sub(r"\[\d+\]", "", text)
-    return re.sub(r"\s+", " ", text).strip()
-
-
-def smart_trim(text: str, max_words: int) -> str:
-    text = clean_text(text)
-    if max_words <= 0:
-        return text
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    selected, count = [], 0
-    for s in sentences:
-        s = s.strip()
-        if not s:
-            continue
-        w = len(s.split())
-        if count == 0 and w > max_words:
-            return " ".join(s.split()[:max_words]).rstrip(".,;:") + "."
-        if count + w > max_words:
-            break
-        selected.append(s)
-        count += w
-    return " ".join(selected) if selected else " ".join(text.split()[:max_words])
-
-
-def extract_target_words(prompt: str) -> tuple[str, int]:
-    m = re.search(r"(\d{2,4})\s*(?:to|-|–)\s*(\d{2,4})\s*words?", prompt, flags=re.I)
-    max_w = 0
-    cleaned = prompt
-    if m:
-        max_w = min(2000, int(m.group(2)))
-        cleaned = re.sub(m.group(0), "", cleaned)
-    else:
-        m2 = re.search(r"(?:in|about|around)?\s*(\d{2,4})\s*words?", prompt, flags=re.I)
-        if m2:
-            max_w = min(2000, int(m2.group(1)))
-            cleaned = re.sub(m2.group(0), "", cleaned)
-    cleaned = re.sub(r"^(give me|write|make|create|generate|search|about|on|info on|information on)\s+", "", cleaned.strip(), flags=re.I)
-    cleaned = re.sub(r"\s+(on|about|for)\s*$", "", cleaned.strip(), flags=re.I)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .,:;-")
-    return (cleaned or prompt.strip()), (max_w if max_w > 0 else 280)
+    return pdf_safe_text(text)
 
 
 def extract_urls_from_text(text: str) -> list[str]:
@@ -107,36 +135,116 @@ def hex_to_rgb(hex_str: str) -> RGBColor:
     return RGBColor(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
-def fetch_wikipedia_sources(topic: str, count: int = 2) -> list[dict]:
-    results = []
+def parse_wiki_sections(raw_extract: str) -> list[dict]:
+    sections, cur_heading, cur_paras = [], "Overview", []
+    for line in raw_extract.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        m = re.match(r"^={2,4}\s*(.+?)\s*={2,4}$", s)
+        if m:
+            if cur_paras and cur_heading.lower() not in SKIP_SECTIONS:
+                sections.append({"heading": clean_text(cur_heading), "paragraphs": cur_paras})
+            cur_heading = m.group(1).strip()
+            cur_paras = []
+        else:
+            cleaned = clean_text(s)
+            if len(cleaned.split()) >= 6:
+                cur_paras.append(cleaned)
+    if cur_paras and cur_heading.lower() not in SKIP_SECTIONS:
+        sections.append({"heading": clean_text(cur_heading), "paragraphs": cur_paras})
+    return sections
+
+
+def trim_sections_to_words(sections: list[dict], max_words: int) -> list[dict]:
+    if max_words <= 0:
+        return sections
+    out, total = [], 0
+    for sec in sections:
+        if total >= max_words:
+            break
+        kept = []
+        for p in sec["paragraphs"]:
+            if total >= max_words:
+                break
+            pw = len(p.split())
+            if total + pw <= max_words:
+                kept.append(p)
+                total += pw
+            else:
+                remaining = max_words - total
+                if remaining >= 12 or total == 0:
+                    sents = re.split(r"(?<=[.!?])\s+", p)
+                    buf, bw = [], 0
+                    for sent in sents:
+                        sw = len(sent.split())
+                        if bw == 0 and sw > remaining:
+                            buf.append(" ".join(sent.split()[:remaining]).rstrip(".,;:") + ".")
+                            bw = remaining
+                            break
+                        if bw + sw > remaining:
+                            break
+                        buf.append(sent)
+                        bw += sw
+                    if buf:
+                        kept.append(" ".join(buf))
+                        total += bw
+                break
+        if kept:
+            out.append({"heading": sec["heading"], "paragraphs": kept})
+    return out
+
+
+def extract_key_stats(sections: list[dict], max_items: int = 6) -> list[str]:
+    stat_hits, seen = [], set()
+    stat_re = re.compile(
+        r"\b(?:\d+(?:\.\d+)?%|\$[\d,.]+|\d{1,3}(?:,\d{3})+|\d+\s+(?:million|billion|trillion|thousand|countries|nations|states|people|years|kilometres|kilometers|miles))\b",
+        flags=re.I,
+    )
+    for sec in sections:
+        for p in sec["paragraphs"]:
+            for s in re.split(r"(?<=[.!?])\s+", p):
+                s = s.strip()
+                if 10 <= len(s.split()) <= 38 and stat_re.search(s):
+                    key = s[:50].lower()
+                    if key not in seen:
+                        seen.add(key)
+                        stat_hits.append(s)
+                        if len(stat_hits) >= max_items:
+                            return stat_hits
+    return stat_hits
+
+
+def fetch_wikipedia_main(topic: str) -> list[dict]:
     try:
         r = requests.get(
             "https://en.wikipedia.org/w/api.php",
-            params={"action": "query", "list": "search", "srsearch": topic, "srlimit": count, "format": "json"},
+            params={"action": "query", "list": "search", "srsearch": topic, "srlimit": 3, "format": "json"},
             headers=HEADERS,
             timeout=TIMEOUT_SEC,
         )
         r.raise_for_status()
         hits = r.json().get("query", {}).get("search", [])
-        for hit in hits:
-            title = hit.get("title", "")
-            pr = requests.get(
-                "https://en.wikipedia.org/w/api.php",
-                params={"action": "query", "prop": "extracts|info", "explaintext": True, "inprop": "url", "titles": title, "format": "json"},
-                headers=HEADERS,
-                timeout=TIMEOUT_SEC,
-            )
-            pr.raise_for_status()
-            for page in pr.json().get("query", {}).get("pages", {}).values():
-                extract = (page.get("extract") or "").strip()
-                url = page.get("fullurl") or f"https://en.wikipedia.org/wiki/{quote_plus(title.replace(' ', '_'))}"
-                if extract and len(extract.split()) >= 20:
-                    paras = [clean_text(p) for p in extract.splitlines() if len(p.strip().split()) >= 6]
-                    body = "\n\n".join(paras)
-                    results.append({"title": title, "url": url, "ok": True, "text": body, "paragraphs": paras, "words": len(body.split())})
+        if not hits:
+            return []
+        top_title = hits[0].get("title", "")
+        pr = requests.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "prop": "extracts|info", "explaintext": True, "inprop": "url", "titles": top_title, "format": "json"},
+            headers=HEADERS,
+            timeout=TIMEOUT_SEC,
+        )
+        pr.raise_for_status()
+        for page in pr.json().get("query", {}).get("pages", {}).values():
+            extract = (page.get("extract") or "").strip()
+            url = page.get("fullurl") or f"https://en.wikipedia.org/wiki/{quote_plus(top_title.replace(' ', '_'))}"
+            sections = parse_wiki_sections(extract)
+            if sections:
+                total_w = sum(len(p.split()) for sec in sections for p in sec["paragraphs"])
+                return [{"title": top_title, "url": url, "ok": True, "sections": sections, "words": total_w}]
     except Exception as e:
-        results.append({"title": "Search", "url": "", "ok": False, "error": str(e)})
-    return results
+        return [{"title": topic, "url": "", "ok": False, "error": str(e)}]
+    return []
 
 
 def extract_page(url: str) -> dict:
@@ -151,13 +259,13 @@ def extract_page(url: str) -> dict:
             return {"title": url, "url": url, "ok": False, "error": "Page too large (> 3 MB)"}
         html = raw.decode(resp.encoding or "utf-8", errors="replace")
         meta = trafilatura.extract_metadata(html)
-        title = (meta.title if meta and meta.title else url).strip()
+        title = clean_text((meta.title if meta and meta.title else url).strip())
         text = trafilatura.extract(html, include_links=False, include_tables=False)
         if not text or len(text.split()) < 25:
             return {"title": title, "url": url, "ok": False, "error": "Very little text found"}
-        paras = [clean_text(p) for p in text.splitlines() if len(p.strip().split()) >= 4]
-        body = "\n\n".join(paras)
-        return {"title": title, "url": url, "ok": True, "text": body, "paragraphs": paras, "words": len(body.split())}
+        paras = [clean_text(p) for p in text.splitlines() if len(p.strip().split()) >= 5]
+        sections = [{"heading": "Extracted Content", "paragraphs": paras}]
+        return {"title": title, "url": url, "ok": True, "sections": sections, "words": sum(len(p.split()) for p in paras)}
     except Exception as e:
         return {"title": url, "url": url, "ok": False, "error": str(e)}
 
@@ -174,9 +282,9 @@ def unpack_uploads(uploaded_files) -> tuple[list[tuple[str, bytes]], list[tuple[
         elif low.endswith(".csv"):
             csvs.append((name, data))
         elif low.endswith((".txt", ".md")):
-            txt = data.decode("utf-8", errors="replace").strip()
+            txt = clean_text(data.decode("utf-8", errors="replace"))
             if txt:
-                notes.append(f"[{name}]\n{txt}")
+                notes.append(f"{name}: {txt}")
 
     for f in uploaded_files:
         data = f.getvalue()
@@ -188,87 +296,16 @@ def unpack_uploads(uploaded_files) -> tuple[list[tuple[str, bytes]], list[tuple[
                             continue
                         handle_one(info.filename.split("/")[-1], zf.read(info.filename))
             except Exception:
-                notes.append(f"[Could not read zip archive: {f.name}]")
+                notes.append(f"Could not read zip archive: {f.name}")
         else:
             handle_one(f.name, data)
     return images, csvs, notes
 
 
-def build_docx(topic: str, sources: list[dict], images: list[tuple[str, bytes]], notes: list[str]) -> bytes:
-    doc = Document()
-    normal = doc.styles["Normal"]
-    normal.font.name = "Calibri"
-    normal.font.size = Pt(10.5)
-    normal.font.color.rgb = hex_to_rgb(DOC_THEME["dark"])
-    normal.paragraph_format.line_spacing = 1.25
-    normal.paragraph_format.space_after = Pt(6)
-
-    for sec in doc.sections:
-        sec.top_margin = Inches(0.8)
-        sec.bottom_margin = Inches(0.75)
-        sec.left_margin = Inches(0.85)
-        sec.right_margin = Inches(0.85)
-        sec.header.paragraphs[0].text = f"NEXORA  |  {topic}"
-        sec.footer.paragraphs[0].text = f"Generated with Nexora  •  {datetime.now().strftime('%d %b %Y')}"
-
-    tp = doc.add_paragraph()
-    tr = tp.add_run(topic)
-    tr.font.name = "Calibri"
-    tr.font.size = Pt(22)
-    tr.font.bold = True
-    tr.font.color.rgb = hex_to_rgb(DOC_THEME["primary"])
-
-    total_w = sum(s["display_words"] for s in sources)
-    sub = doc.add_paragraph()
-    sr = sub.add_run(f"Nexora Document  •  {datetime.now().strftime('%d %b %Y, %H:%M')}  •  {len(sources)} source(s)  •  {total_w:,} words")
-    sr.font.size = Pt(9.5)
-    sr.font.color.rgb = hex_to_rgb(DOC_THEME["muted"])
-
-    if sources:
-        t = doc.add_table(rows=1, cols=3)
-        t.alignment = WD_TABLE_ALIGNMENT.CENTER
-        t.style = "Light Grid Accent 1"
-        t.rows[0].cells[0].text, t.rows[0].cells[1].text, t.rows[0].cells[2].text = "#", "Source", "Words"
-        for i, s in enumerate(sources, 1):
-            r = t.add_row().cells
-            r[0].text, r[1].text, r[2].text = str(i), s["title"], f"{s['display_words']:,}"
-        doc.add_paragraph()
-
-    for i, s in enumerate(sources, 1):
-        hp = doc.add_heading(level=1)
-        hr = hp.add_run(f"{i}. {s['title']}")
-        hr.font.name = "Calibri"
-        hr.font.size = Pt(13.5)
-        hr.font.color.rgb = hex_to_rgb(DOC_THEME["primary"])
-        doc.add_paragraph(s["display_text"])
-
-    for n in notes:
-        doc.add_heading("Uploaded Notes", level=2)
-        doc.add_paragraph(n)
-
-    if images:
-        doc.add_heading("Attached Images", level=1)
-        for name, data in images:
-            doc.add_picture(io.BytesIO(data), width=Inches(5.4))
-            cap = doc.add_paragraph(name)
-            cap.runs[0].font.size = Pt(8.5)
-            cap.runs[0].font.italic = True
-
-    if sources:
-        doc.add_heading("References", level=1)
-        for i, s in enumerate(sources, 1):
-            rp = doc.add_paragraph(f"[{i}] {s['title']} — {s['url']}")
-            rp.runs[0].font.size = Pt(9.5)
-            rp.runs[0].font.color.rgb = hex_to_rgb(DOC_THEME["muted"])
-
-    buf = io.BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
-
-
-def build_pdf(topic: str, sources: list[dict], images: list[tuple[str, bytes]], notes: list[str]) -> bytes:
+def build_pdf(title: str, sources: list[dict], sections: list[dict], stats: list[str], images: list[tuple[str, bytes]], notes: list[str]) -> bytes:
     buf = io.BytesIO()
     primary = colors.HexColor(f"#{DOC_THEME['primary']}")
+    accent = colors.HexColor(f"#{DOC_THEME['accent']}")
     dark = colors.HexColor(f"#{DOC_THEME['dark']}")
     muted = colors.HexColor(f"#{DOC_THEME['muted']}")
     light = colors.HexColor(f"#{DOC_THEME['light']}")
@@ -277,60 +314,66 @@ def build_pdf(topic: str, sources: list[dict], images: list[tuple[str, bytes]], 
     def chrome(canvas, doc):
         canvas.saveState()
         w, h = A4
-        canvas.setStrokeColor(primary)
-        canvas.setLineWidth(4)
-        canvas.line(0, h - 2, w, h - 2)
+        canvas.setFillColor(primary)
+        canvas.rect(0, h - 8, w, 8, fill=1, stroke=0)
         if doc.page > 1:
-            canvas.setFont("Helvetica", 8)
+            canvas.setFont("Helvetica-Bold", 8.5)
             canvas.setFillColor(muted)
-            canvas.drawString(56, h - 34, f"NEXORA  •  {topic[:65]}")
+            canvas.drawString(52, h - 32, f"NEXORA  |  {title[:60]}")
         canvas.setStrokeColor(border_c)
-        canvas.setLineWidth(0.5)
-        canvas.line(56, 40, w - 56, 40)
-        canvas.setFont("Helvetica", 8)
+        canvas.setLineWidth(0.6)
+        canvas.line(52, 42, w - 52, 42)
+        canvas.setFont("Helvetica", 8.5)
         canvas.setFillColor(muted)
-        canvas.drawString(56, 26, f"Generated {datetime.now().strftime('%d %b %Y')}  •  Nexora")
-        canvas.drawRightString(w - 56, 26, f"Page {doc.page}")
+        canvas.drawString(52, 26, f"Generated {datetime.now().strftime('%d %b %Y')}  •  NEXORA")
+        canvas.drawRightString(w - 52, 26, f"Page {doc.page}")
         canvas.restoreState()
 
-    pdf = SimpleDocTemplate(buf, pagesize=A4, leftMargin=56, rightMargin=56, topMargin=56, bottomMargin=56, title=topic)
+    pdf = SimpleDocTemplate(buf, pagesize=A4, leftMargin=52, rightMargin=52, topMargin=52, bottomMargin=56, title=title)
     base = getSampleStyleSheet()
-    s_kick = ParagraphStyle("K", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=8.5, textColor=primary, spaceAfter=4)
-    s_title = ParagraphStyle("T", parent=base["Title"], fontName="Helvetica-Bold", fontSize=22, leading=27, textColor=dark, alignment=0, spaceAfter=6)
-    s_meta = ParagraphStyle("M", parent=base["Normal"], fontName="Helvetica", fontSize=9.5, textColor=muted, spaceAfter=14)
-    s_h1 = ParagraphStyle("H", parent=base["Heading2"], fontName="Helvetica-Bold", fontSize=13, leading=17, textColor=primary, spaceBefore=14, spaceAfter=5)
-    s_body = ParagraphStyle("B", parent=base["Normal"], fontName="Helvetica", fontSize=10.5, leading=15.5, textColor=dark, spaceAfter=7)
-    s_ref = ParagraphStyle("R", parent=base["Normal"], fontName="Helvetica", fontSize=9, leading=13, textColor=muted, spaceAfter=4)
+    s_kick = ParagraphStyle("K", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=9.5, textColor=accent, spaceAfter=6)
+    s_title = ParagraphStyle("T", parent=base["Title"], fontName="Helvetica-Bold", fontSize=26, leading=32, textColor=dark, alignment=0, spaceAfter=8)
+    s_meta = ParagraphStyle("M", parent=base["Normal"], fontName="Helvetica", fontSize=10.5, textColor=muted, spaceAfter=14)
+    s_h1 = ParagraphStyle("H1", parent=base["Heading2"], fontName="Helvetica-Bold", fontSize=16, leading=21, textColor=primary, spaceBefore=16, spaceAfter=7)
+    s_body = ParagraphStyle("B", parent=base["Normal"], fontName="Helvetica", fontSize=12, leading=18.5, textColor=dark, spaceAfter=9)
+    s_bullet = ParagraphStyle("BL", parent=s_body, fontSize=11.5, leading=17, leftIndent=6, spaceAfter=5)
+    s_ref = ParagraphStyle("R", parent=base["Normal"], fontName="Helvetica", fontSize=9.5, leading=14, textColor=muted, spaceAfter=4)
 
-    total_w = sum(s["display_words"] for s in sources)
+    total_w = sum(len(p.split()) for sec in sections for p in sec["paragraphs"])
     story = [
-        Paragraph("NEXORA RESEARCH BRIEF", s_kick),
-        Paragraph(escape(topic), s_title),
-        Paragraph(escape(f"{datetime.now().strftime('%d %b %Y, %H:%M')}   •   {len(sources)} source(s)   •   {total_w:,} words"), s_meta),
-        HRFlowable(width="100%", thickness=1.2, color=primary, spaceAfter=12),
+        Paragraph("NEXORA RESEARCH REPORT", s_kick),
+        Paragraph(escape(clean_text(title)), s_title),
+        Paragraph(escape(f"{datetime.now().strftime('%d %b %Y')}   •   {len(sections)} section(s)   •   {total_w:,} words"), s_meta),
+        HRFlowable(width="100%", thickness=2, color=primary, spaceAfter=14),
     ]
 
-    if sources:
-        td = [[Paragraph("<b>#</b>", s_ref), Paragraph("<b>Source Title</b>", s_ref), Paragraph("<b>Words</b>", s_ref)]]
-        for i, s in enumerate(sources, 1):
-            td.append([str(i), Paragraph(escape(s["title"]), s_body), f"{s['display_words']:,}"])
-        tbl = Table(td, colWidths=[0.4 * inch, 4.9 * inch, 0.9 * inch])
-        tbl.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), light),
-            ("GRID", (0, 0), (-1, -1), 0.5, border_c),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("LEFTPADDING", (0, 0), (-1, -1), 8),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-            ("TOPPADDING", (0, 0), (-1, -1), 6),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+    if stats:
+        stat_items = [ListItem(Paragraph(escape(st_line), s_bullet), bulletColor=accent) for st_line in stats]
+        box_content = [
+            [Paragraph("<b>KEY FACTS &amp; FIGURES</b>", s_kick)],
+            [ListFlowable(stat_items, bulletType="bullet", leftIndent=14, bulletFontSize=10)],
+        ]
+        box = Table(box_content, colWidths=[A4[0] - 104])
+        box.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), light),
+            ("BOX", (0, 0), (-1, -1), 0.75, border_c),
+            ("LINEBEFORE", (0, 0), (0, -1), 3.5, primary),
+            ("LEFTPADDING", (0, 0), (-1, -1), 14),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 14),
+            ("TOPPADDING", (0, 0), (-1, 0), 10),
+            ("BOTTOMPADDING", (0, 0), (-1, 0), 2),
+            ("TOPPADDING", (0, 1), (-1, 1), 2),
+            ("BOTTOMPADDING", (0, 1), (-1, 1), 10),
         ]))
-        story.append(tbl)
-        story.append(Spacer(1, 12))
+        story.append(box)
+        story.append(Spacer(1, 16))
 
-    for i, s in enumerate(sources, 1):
-        story.append(Paragraph(escape(f"{i}. {s['title']}"), s_h1))
-        story.append(Paragraph(escape(s["display_text"]), s_body))
-        story.append(Spacer(1, 4))
+    for i, sec in enumerate(sections, 1):
+        story.append(Paragraph(escape(f"{i}. {sec['heading']}"), s_h1))
+        story.append(HRFlowable(width="100%", thickness=0.5, color=border_c, spaceAfter=8))
+        for p in sec["paragraphs"]:
+            story.append(Paragraph(escape(p), s_body))
+        story.append(Spacer(1, 6))
 
     for n in notes:
         story.append(Paragraph("Uploaded Notes", s_h1))
@@ -342,17 +385,18 @@ def build_pdf(topic: str, sources: list[dict], images: list[tuple[str, bytes]], 
             try:
                 img = RLImage(io.BytesIO(data))
                 ratio = img.imageHeight / max(1, img.imageWidth)
-                img.drawWidth = 5.5 * inch
-                img.drawHeight = min(3.8 * inch, img.drawWidth * ratio)
+                img.drawWidth = 5.8 * inch
+                img.drawHeight = min(4.2 * inch, img.drawWidth * ratio)
                 story.append(img)
                 story.append(Paragraph(escape(name), s_ref))
-                story.append(Spacer(1, 8))
+                story.append(Spacer(1, 10))
             except Exception:
                 story.append(Paragraph(escape(f"[Could not embed image: {name}]"), s_ref))
 
     if sources:
-        story.append(HRFlowable(width="100%", thickness=0.6, color=border_c, spaceBefore=8, spaceAfter=6))
-        story.append(Paragraph("References", s_h1))
+        story.append(Spacer(1, 10))
+        story.append(HRFlowable(width="100%", thickness=1, color=border_c, spaceAfter=8))
+        story.append(Paragraph("Sources &amp; References", s_h1))
         for i, s in enumerate(sources, 1):
             story.append(Paragraph(escape(f"[{i}] {s['title']} — {s['url']}"), s_ref))
 
@@ -360,69 +404,154 @@ def build_pdf(topic: str, sources: list[dict], images: list[tuple[str, bytes]], 
     return buf.getvalue()
 
 
-def build_xlsx(topic: str, sources: list[dict], csvs: list[tuple[str, bytes]], notes: list[str]) -> bytes:
+def build_docx(title: str, sources: list[dict], sections: list[dict], stats: list[str], images: list[tuple[str, bytes]], notes: list[str]) -> bytes:
+    doc = Document()
+    normal = doc.styles["Normal"]
+    normal.font.name = "Calibri"
+    normal.font.size = Pt(12)
+    normal.font.color.rgb = hex_to_rgb(DOC_THEME["dark"])
+    normal.paragraph_format.line_spacing = 1.35
+    normal.paragraph_format.space_after = Pt(8)
+
+    for sec in doc.sections:
+        sec.top_margin = Inches(0.8)
+        sec.bottom_margin = Inches(0.75)
+        sec.left_margin = Inches(0.8)
+        sec.right_margin = Inches(0.8)
+        sec.header.paragraphs[0].text = f"NEXORA  |  {title}"
+        sec.footer.paragraphs[0].text = f"Generated with Nexora  •  {datetime.now().strftime('%d %b %Y')}"
+
+    tp = doc.add_paragraph()
+    tr = tp.add_run(title)
+    tr.font.name = "Calibri"
+    tr.font.size = Pt(24)
+    tr.font.bold = True
+    tr.font.color.rgb = hex_to_rgb(DOC_THEME["primary"])
+
+    total_w = sum(len(p.split()) for sec in sections for p in sec["paragraphs"])
+    sub = doc.add_paragraph()
+    sr = sub.add_run(f"Nexora Research Report  •  {datetime.now().strftime('%d %b %Y')}  •  {len(sections)} section(s)  •  {total_w:,} words")
+    sr.font.size = Pt(10.5)
+    sr.font.color.rgb = hex_to_rgb(DOC_THEME["muted"])
+
+    if stats:
+        hp = doc.add_heading(level=1)
+        hr = hp.add_run("Key Facts & Figures")
+        hr.font.size = Pt(15)
+        hr.font.color.rgb = hex_to_rgb(DOC_THEME["primary"])
+        for st_line in stats:
+            doc.add_paragraph(st_line, style="List Bullet")
+
+    for i, sec in enumerate(sections, 1):
+        hp = doc.add_heading(level=1)
+        hr = hp.add_run(f"{i}. {sec['heading']}")
+        hr.font.name = "Calibri"
+        hr.font.size = Pt(15)
+        hr.font.color.rgb = hex_to_rgb(DOC_THEME["primary"])
+        for p in sec["paragraphs"]:
+            doc.add_paragraph(p)
+
+    for n in notes:
+        doc.add_heading("Uploaded Notes", level=1)
+        doc.add_paragraph(n)
+
+    if images:
+        doc.add_heading("Attached Images", level=1)
+        for name, data in images:
+            doc.add_picture(io.BytesIO(data), width=Inches(5.6))
+            cap = doc.add_paragraph(name)
+            cap.runs[0].font.size = Pt(9.5)
+            cap.runs[0].font.italic = True
+
+    if sources:
+        doc.add_heading("Sources & References", level=1)
+        for i, s in enumerate(sources, 1):
+            rp = doc.add_paragraph(f"[{i}] {s['title']} — {s['url']}")
+            rp.runs[0].font.size = Pt(10)
+            rp.runs[0].font.color.rgb = hex_to_rgb(DOC_THEME["muted"])
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_xlsx(title: str, sources: list[dict], sections: list[dict], stats: list[str], csvs: list[tuple[str, bytes]], notes: list[str]) -> bytes:
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Summary"
 
     hdr_fill = PatternFill("solid", fgColor=DOC_THEME["primary"])
     zebra_fill = PatternFill("solid", fgColor=DOC_THEME["light"])
-    hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
-    body_font = Font(name="Calibri", size=10.5, color=DOC_THEME["dark"])
-    bold_font = Font(name="Calibri", size=10.5, bold=True, color=DOC_THEME["dark"])
+    hdr_font = Font(name="Calibri", size=11.5, bold=True, color="FFFFFF")
+    body_font = Font(name="Calibri", size=11, color=DOC_THEME["dark"])
+    bold_font = Font(name="Calibri", size=11, bold=True, color=DOC_THEME["dark"])
     thin = Side(style="thin", color=DOC_THEME["border"])
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-    ws["A1"] = f"NEXORA — {topic}"
+    ws["A1"] = f"NEXORA — {safe_excel(title)}"
     ws["A1"].font = Font(name="Calibri", size=16, bold=True, color=DOC_THEME["primary"])
-    ws.merge_cells("A1:D1")
-    ws["A2"] = f"Generated: {datetime.now().strftime('%d %b %Y, %H:%M')}"
-    ws["A2"].font = Font(name="Calibri", size=9.5, color=DOC_THEME["muted"])
-    ws.merge_cells("A2:D2")
+    ws.merge_cells("A1:C1")
+    ws["A2"] = f"Generated: {datetime.now().strftime('%d %b %Y')}"
+    ws["A2"].font = Font(name="Calibri", size=10, color=DOC_THEME["muted"])
+    ws.merge_cells("A2:C2")
 
     sr = 4
-    for col, h in enumerate(["#", "Source Title", "URL", "Words"], 1):
+    for col, h in enumerate(["#", "Section Heading", "Word Count"], 1):
         c = ws.cell(row=sr, column=col, value=h)
         c.fill, c.font, c.border = hdr_fill, hdr_font, border
-        c.alignment = Alignment(horizontal="center" if col in (1, 4) else "left", vertical="center")
-    ws.row_dimensions[sr].height = 24
+        c.alignment = Alignment(horizontal="center" if col in (1, 3) else "left", vertical="center")
+    ws.row_dimensions[sr].height = 25
 
-    for idx, s in enumerate(sources, 1):
+    for idx, sec in enumerate(sections, 1):
         r = sr + idx
-        for col, v in enumerate([idx, safe_excel(s["title"]), safe_excel(s["url"]), s["display_words"]], 1):
+        wc = sum(len(p.split()) for p in sec["paragraphs"])
+        for col, v in enumerate([idx, safe_excel(sec["heading"]), wc], 1):
             c = ws.cell(row=r, column=col, value=v)
             c.font, c.border = body_font, border
             if idx % 2 == 0:
                 c.fill = zebra_fill
-            c.alignment = Alignment(wrap_text=True, vertical="top", horizontal="right" if col == 4 else "left")
-            if col == 4:
+            c.alignment = Alignment(wrap_text=True, vertical="top", horizontal="right" if col == 3 else "left")
+            if col == 3:
                 c.number_format = "#,##0"
 
-    tr = sr + len(sources) + 1
-    ws.cell(row=tr, column=2, value="Totals").font = bold_font
-    ws.cell(row=tr, column=3, value=f"=COUNTA(B{sr+1}:B{tr-1})" if sources else 0).font = bold_font
-    ws.cell(row=tr, column=4, value=f"=SUM(D{sr+1}:D{tr-1})" if sources else 0).font = bold_font
-    ws.cell(row=tr, column=4).number_format = "#,##0"
-    for col in range(1, 5):
+    tr = sr + len(sections) + 1
+    ws.cell(row=tr, column=2, value="Total Words").font = bold_font
+    ws.cell(row=tr, column=3, value=f"=SUM(C{sr+1}:C{tr-1})" if sections else 0).font = bold_font
+    ws.cell(row=tr, column=3).number_format = "#,##0"
+    for col in range(1, 4):
         ws.cell(row=tr, column=col).fill = zebra_fill
         ws.cell(row=tr, column=col).border = border
 
     ws.column_dimensions["A"].width = 6
-    ws.column_dimensions["B"].width = 36
-    ws.column_dimensions["C"].width = 48
-    ws.column_dimensions["D"].width = 14
+    ws.column_dimensions["B"].width = 45
+    ws.column_dimensions["C"].width = 16
     ws.freeze_panes = f"A{sr+1}"
-    if sources:
-        ws.auto_filter.ref = f"A{sr}:D{sr+len(sources)}"
+    if sections:
+        ws.auto_filter.ref = f"A{sr}:C{sr+len(sections)}"
 
-    if sources or notes:
+    if stats:
+        ws_st = wb.create_sheet("Key Facts & Stats")
+        for col, h in enumerate(["#", "Fact / Statistic"], 1):
+            c = ws_st.cell(row=1, column=col, value=h)
+            c.fill, c.font, c.border = hdr_fill, hdr_font, border
+        for i, line in enumerate(stats, 1):
+            ws_st.cell(row=i + 1, column=1, value=i).border = border
+            c = ws_st.cell(row=i + 1, column=2, value=safe_excel(line))
+            c.font, c.border = body_font, border
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws_st.column_dimensions["A"].width = 6
+        ws_st.column_dimensions["B"].width = 90
+        ws_st.freeze_panes = "A2"
+
+    if sections or notes:
         ws2 = wb.create_sheet("Content")
-        for col, h in enumerate(["#", "Title", "Content"], 1):
+        for col, h in enumerate(["#", "Section", "Content"], 1):
             c = ws2.cell(row=1, column=col, value=h)
             c.fill, c.font, c.border = hdr_fill, hdr_font, border
         r_idx = 2
-        for i, s in enumerate(sources, 1):
-            for col, v in enumerate([i, safe_excel(s["title"]), safe_excel(s["display_text"])], 1):
+        for i, sec in enumerate(sections, 1):
+            body = "\n\n".join(sec["paragraphs"])
+            for col, v in enumerate([i, safe_excel(sec["heading"]), safe_excel(body)], 1):
                 c = ws2.cell(row=r_idx, column=col, value=v)
                 c.font, c.border = body_font, border
                 c.alignment = Alignment(wrap_text=True, vertical="top")
@@ -434,7 +563,7 @@ def build_xlsx(topic: str, sources: list[dict], csvs: list[tuple[str, bytes]], n
                 c.alignment = Alignment(wrap_text=True, vertical="top")
             r_idx += 1
         ws2.column_dimensions["A"].width = 8
-        ws2.column_dimensions["B"].width = 28
+        ws2.column_dimensions["B"].width = 30
         ws2.column_dimensions["C"].width = 90
         ws2.freeze_panes = "A2"
 
@@ -496,77 +625,21 @@ st.markdown(
         animation: starMove 28s linear infinite;
         z-index: 0;
     }
-    .block-container {
-        position: relative;
-        z-index: 1;
-        padding-top: 1.4rem;
-        padding-bottom: 2.5rem;
-        max-width: 760px;
-    }
-    .nex-hero {
-        text-align: center;
-        padding: 0.6rem 0 0.8rem 0;
-    }
-    .nex-logo {
-        font-size: 2.6rem;
-        font-weight: 800;
-        letter-spacing: 0.22em;
-        color: #FFFFFF;
-        text-shadow: 0 0 24px rgba(59, 130, 246, 0.55);
-        margin: 0;
-    }
-    .nex-tag {
-        font-size: 0.8rem;
-        letter-spacing: 0.14em;
-        text-transform: uppercase;
-        color: #93C5FD;
-        margin-top: 0.25rem;
-    }
-    .nex-pill {
-        display: inline-block;
-        padding: 0.22rem 0.7rem;
-        border-radius: 999px;
-        background: rgba(30, 58, 138, 0.45);
-        border: 1px solid rgba(147, 197, 253, 0.35);
-        color: #E2E8F0;
-        font-size: 0.78rem;
-        margin-top: 0.45rem;
-    }
-    div[data-testid="stRadio"] > div {
-        display: flex;
-        justify-content: center;
-        gap: 0.5rem;
-    }
-    div[data-testid="stRadio"] label {
-        background: rgba(15, 23, 42, 0.75);
-        border: 1px solid rgba(147, 197, 253, 0.28);
-        border-radius: 999px;
-        padding: 0.4rem 1.05rem;
-        color: #FFFFFF !important;
-        font-weight: 600;
-    }
-    .nex-msg {
-        background: rgba(15, 23, 42, 0.78);
-        border: 1px solid rgba(147, 197, 253, 0.22);
-        border-radius: 14px;
-        padding: 0.85rem 1rem;
-        margin-bottom: 0.7rem;
-        color: #F8FAFC;
-    }
-    .nex-msg-user {
-        background: rgba(30, 58, 138, 0.55);
-        border-color: rgba(147, 197, 253, 0.4);
-    }
-    div.stButton > button, div.stDownloadButton > button {
-        border-radius: 12px;
-        font-weight: 700;
-    }
+    .block-container { position: relative; z-index: 1; padding-top: 1.4rem; padding-bottom: 2.5rem; max-width: 760px; }
+    .nex-hero { text-align: center; padding: 0.5rem 0 0.8rem 0; }
+    .nex-logo { font-size: 2.6rem; font-weight: 800; letter-spacing: 0.22em; color: #FFFFFF; text-shadow: 0 0 24px rgba(59, 130, 246, 0.55); margin: 0; }
+    .nex-tag { font-size: 0.8rem; letter-spacing: 0.14em; text-transform: uppercase; color: #93C5FD; margin-top: 0.25rem; }
+    .nex-pill { display: inline-block; padding: 0.22rem 0.7rem; border-radius: 999px; background: rgba(30, 58, 138, 0.45); border: 1px solid rgba(147, 197, 253, 0.35); color: #E2E8F0; font-size: 0.78rem; margin-top: 0.45rem; }
+    div[data-testid="stRadio"] > div { display: flex; justify-content: center; gap: 0.5rem; }
+    div[data-testid="stRadio"] label { background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(147, 197, 253, 0.28); border-radius: 999px; padding: 0.4rem 1.05rem; color: #FFFFFF !important; font-weight: 600; }
+    .nex-msg { background: rgba(15, 23, 42, 0.78); border: 1px solid rgba(147, 197, 253, 0.22); border-radius: 14px; padding: 0.85rem 1rem; margin-bottom: 0.7rem; color: #F8FAFC; }
+    .nex-msg-user { background: rgba(30, 58, 138, 0.55); border-color: rgba(147, 197, 253, 0.4); }
+    div.stButton > button, div.stDownloadButton > button { border-radius: 12px; font-weight: 700; }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-# ---------- Session State ----------
 if "chats" not in st.session_state:
     st.session_state["chats"] = {"PDF": [], "DOC": [], "XLS": []}
 if "guest_used" not in st.session_state:
@@ -576,9 +649,8 @@ if "signed_in" not in st.session_state:
 if "show_uploader" not in st.session_state:
     st.session_state["show_uploader"] = False
 
-# ---------- Header & Auth Status ----------
 remaining = max(0, FREE_LIMIT - st.session_state["guest_used"])
-status_label = "Google Account Connected • Unlimited" if st.session_state["signed_in"] else f"Guest Mode • {remaining}/{FREE_LIMIT} free docs left"
+status_label = "Google Account • Unlimited" if st.session_state["signed_in"] else f"Guest Mode • {remaining}/{FREE_LIMIT} free docs left"
 
 st.markdown(
     f"""
@@ -600,19 +672,14 @@ section = st.radio(
 )
 
 with st.sidebar:
-    st.markdown("### ✦ NEXORA")
-    st.caption("Black • White • Navy Workspace")
+    st.markdown("### ✦ NEXORA v0.5")
+    st.caption("Large readable fonts • Smart topic cleaning • ~4-page default")
     st.divider()
     if st.session_state["signed_in"]:
         st.success("Signed in with Google (Unlimited)")
-        if st.button("Sign out", use_container_width=True):
-            st.session_state["signed_in"] = False
-            st.rerun()
     else:
-        st.info(f"Free guest limit: **{FREE_LIMIT} documents** ({remaining} left). Sign in with Google for unlimited generation.")
-        st.caption("Real Google OAuth setup comes next via Google Cloud Client ID + Streamlit secrets.")
-        if st.button("Continue with Google (Preview)", use_container_width=True):
-            st.warning("Google OAuth isn't connected yet — add your Google Cloud OAuth credentials in the next step to enable real sign-in.")
+        st.info(f"Free guest limit: **{FREE_LIMIT} documents** ({remaining} left).")
+        st.caption("Google OAuth sign-in can be wired up next via Google Cloud Client ID.")
     st.divider()
     if st.button("Clear current chat", use_container_width=True):
         st.session_state["chats"][section] = []
@@ -620,12 +687,12 @@ with st.sidebar:
 
 history = st.session_state["chats"][section]
 if not history:
-    placeholder_map = {
-        "PDF": "Type any topic — e.g. <b>\"100 words on artificial intelligence\"</b> — or tap <b>+</b> to attach images, files, or a .zip.",
-        "DOC": "Type any topic or paste links to generate a clean, editable <b>Word (.docx)</b> document.",
-        "XLS": "Type any topic or tap <b>+</b> to attach CSVs / .zip files for a formatted <b>Excel (.xlsx)</b> workbook.",
+    tips = {
+        "PDF": "Ask naturally — e.g. <b>\"make me a pdf on World War 2\"</b> (~4 pages, big fonts, headings &amp; stats) or specify a word count like <b>\"200 words on AI\"</b>.",
+        "DOC": "Ask for any topic to build a clean, editable <b>Word (.docx)</b> report with headings and key figures.",
+        "XLS": "Ask for any topic or tap <b>➕</b> to attach CSV / .zip files for a formatted <b>Excel (.xlsx)</b> workbook.",
     }
-    st.markdown(f'<div class="nex-msg">{placeholder_map[section]}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="nex-msg">{tips[section]}</div>', unsafe_allow_html=True)
 
 for idx, item in enumerate(history):
     if item["role"] == "user":
@@ -657,11 +724,7 @@ with st.form(key=f"composer_{section}", clear_on_submit=True):
     with c_plus:
         plus_clicked = st.form_submit_button("➕", help="Attach files, images or .zip")
     with c_input:
-        user_msg = st.text_input(
-            "Message",
-            placeholder=f"Ask NEXORA to build a {section} on any topic...",
-            label_visibility="collapsed",
-        )
+        user_msg = st.text_input("Message", placeholder=f"Ask NEXORA to build a {section} on any topic...", label_visibility="collapsed")
     with c_send:
         send_clicked = st.form_submit_button("Send", type="primary", use_container_width=True)
 
@@ -671,7 +734,7 @@ if plus_clicked:
 
 if send_clicked:
     if not st.session_state["signed_in"] and st.session_state["guest_used"] >= FREE_LIMIT:
-        st.error(f"Free guest limit reached ({FREE_LIMIT}/{FREE_LIMIT}). Sign in with Google in the sidebar to continue with unlimited documents.")
+        st.error(f"Free guest limit reached ({FREE_LIMIT}/{FREE_LIMIT}). Sign in with Google to continue.")
     elif not user_msg.strip() and not uploaded:
         st.warning("Type a topic or tap ➕ to attach a file first.")
     else:
@@ -680,41 +743,44 @@ if send_clicked:
 
         images, csvs, notes = unpack_uploads(uploaded)
         urls = extract_urls_from_text(prompt_text)
-        topic, max_words = extract_target_words(re.sub(r"https?://\S+", "", prompt_text).strip() or "Research Report")
+        no_url_prompt = re.sub(r"https?://\S+", "", prompt_text).strip()
+        clean_topic, requested_words = extract_topic_and_words(no_url_prompt or "Research Report")
+        target_words = requested_words if requested_words > 0 else DEFAULT_FULL_WORDS
 
-        raw_sources = []
-        with st.status("NEXORA is preparing your file...", expanded=False) as status:
+        sources, all_sections = [], []
+        with st.status(f"NEXORA is researching '{clean_topic}'...", expanded=False) as status:
             if urls:
                 for u in urls:
                     r = extract_page(u)
                     if r["ok"]:
-                        raw_sources.append(r)
-            elif topic and topic != "Uploaded Files Report":
-                for r in fetch_wikipedia_sources(topic, count=2):
+                        sources.append(r)
+                        all_sections.extend(r["sections"])
+            elif clean_topic and clean_topic != "Uploaded Files Report":
+                for r in fetch_wikipedia_main(clean_topic):
                     if r["ok"]:
-                        raw_sources.append(r)
+                        sources.append(r)
+                        all_sections.extend(r["sections"])
 
-            prepared = []
-            per_src = max(40, max_words // max(1, len(raw_sources))) if len(raw_sources) > 1 else max_words
-            for s in raw_sources:
-                trimmed = smart_trim(s["text"], per_src)
-                prepared.append({**s, "display_text": trimmed, "display_words": len(trimmed.split())})
+            final_title = sources[0]["title"] if (sources and len(sources) == 1) else clean_topic
+            trimmed_sections = trim_sections_to_words(all_sections, target_words)
+            stats = extract_key_stats(all_sections, max_items=6) if target_words >= 400 else []
 
-            slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_") or "nexora_report"
+            slug = re.sub(r"[^a-z0-9]+", "_", final_title.lower()).strip("_") or "nexora_report"
             if section == "PDF":
-                fbytes = build_pdf(topic, prepared, images, notes)
+                fbytes = build_pdf(final_title, sources, trimmed_sections, stats, images, notes)
                 fname, mime = f"{slug}.pdf", "application/pdf"
             elif section == "DOC":
-                fbytes = build_docx(topic, prepared, images, notes)
+                fbytes = build_docx(final_title, sources, trimmed_sections, stats, images, notes)
                 fname, mime = f"{slug}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
             else:
-                fbytes = build_xlsx(topic, prepared, csvs, notes)
+                fbytes = build_xlsx(final_title, sources, trimmed_sections, stats, csvs, notes)
                 fname, mime = f"{slug}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
             status.update(label="Done!", state="complete")
 
-        total_w = sum(s["display_words"] for s in prepared)
-        summary = f"Created {fname} from {len(prepared)} web source(s), {len(images)} image(s), and {len(csvs)} CSV file(s) (~{total_w:,} words)."
+        total_w = sum(len(p.split()) for sec in trimmed_sections for p in sec["paragraphs"])
+        mode_note = f"{requested_words}-word target" if requested_words > 0 else "full multi-page report"
+        summary = f"Created {fname} titled '{final_title}' ({total_w:,} words, {len(trimmed_sections)} sections, {mode_note})."
         st.session_state["chats"][section].append({
             "role": "assistant",
             "summary": summary,
