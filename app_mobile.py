@@ -227,14 +227,16 @@ def build_pdf_bytes(prompt: str, files) -> bytes:
     return buf.getvalue()
 
 
-def talkative_tick(mode: str, prompt: str, files_count: int, info: dict | None = None) -> str:
+def talkative_tick(mode: str, files_count: int, info: dict | None = None) -> str:
     if mode == "XLS" and info:
+        if info["embedded"] == 0:
+            return "No screenshots attached — tap the paperclip in the typing bar to add UPI images."
         unv = info["unverified"]
         tail = f" {unv} went to Unverified." if unv else " Every date matched."
-        return f"Done — packed {info['embedded']} screenshots across {info['dates']} dates.{tail}"
+        return f"Packed {info['embedded']} screenshots across {info['dates']} dates.{tail}"
     if mode == "PDF":
-        return f"Built PDF brief for “{prompt[:48]}” ({files_count} attachment{'s' if files_count != 1 else ''})."
-    return f"Built DOC draft for “{prompt[:48]}” ({files_count} attachment{'s' if files_count != 1 else ''})."
+        return f"PDF brief ready ({files_count} file{'s' if files_count != 1 else ''})."
+    return f"DOC draft ready ({files_count} file{'s' if files_count != 1 else ''})."
 
 
 def _bg_css(filename: str = BG_FILENAME) -> str:
@@ -264,8 +266,6 @@ if "mobile_mode" not in st.session_state:
     st.session_state["mobile_mode"] = "XLS"
 if "mobile_chats" not in st.session_state:
     st.session_state["mobile_chats"] = {m: [] for m in MODES}
-if "attach_open" not in st.session_state:
-    st.session_state["attach_open"] = False
 if "settings_notice" not in st.session_state:
     st.session_state["settings_notice"] = False
 
@@ -310,28 +310,32 @@ st.markdown(
         color: #0B1120;
         font-weight: 700;
     }
+    .nex-hello {
+        color: #E2E8F0;
+        font-size: 1.05rem;
+        font-weight: 600;
+        padding: 0.25rem 0.15rem 0.65rem 0.15rem;
+    }
     .nex-bubble-u {
         background: #1D4ED8;
         color: #FFFFFF;
         border-radius: 16px;
-        padding: 0.7rem 0.9rem;
+        padding: 0.65rem 0.9rem;
         margin: 0.45rem 0;
-        font-size: 0.96rem;
+        font-size: 0.95rem;
     }
     .nex-bubble-b {
         background: #161B26;
         border: 1px solid rgba(255, 255, 255, 0.16);
         color: #F8FAFC;
         border-radius: 16px;
-        padding: 0.75rem 0.9rem;
+        padding: 0.7rem 0.9rem;
         margin: 0.45rem 0;
     }
     .nex-tick {
         font-size: 0.85rem;
         color: #CBD5E1;
-        margin-bottom: 0.3rem;
     }
-    /* High-contrast buttons & chat input */
     .stButton > button, .stDownloadButton > button {
         background: #1E2433 !important;
         color: #F8FAFC !important;
@@ -367,7 +371,6 @@ with st.sidebar:
     if st.session_state["settings_notice"]:
         st.caption("Settings placeholder — nothing wired yet.")
 
-# Single-row header (no Streamlit columns wrapping)
 st.markdown(
     f'<div class="nex-hdr">'
     f'<div class="nex-brand"><span>NEXORA</span><span class="nex-pill">{mode}</span></div>'
@@ -376,23 +379,20 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+st.markdown('<div class="nex-hello">Hello User</div>', unsafe_allow_html=True)
+
 if st.session_state["settings_notice"]:
     st.info("Settings placeholder — nothing wired yet.")
 
 if not messages:
-    st.markdown(
-        f'<div class="nex-bubble-b"><div class="nex-tick">{escape(mode)} mode ready</div>'
-        f'Attach files below if needed, then type your prompt in the bottom bar.</div>',
-        unsafe_allow_html=True,
-    )
+    st.caption(f"{mode} mode ready. Use the paperclip in the bar below to attach files.")
 else:
     for i, m in enumerate(messages):
         if m["role"] == "user":
             st.markdown(f'<div class="nex-bubble-u">{escape(m["text"])}</div>', unsafe_allow_html=True)
         else:
             st.markdown(
-                f'<div class="nex-bubble-b"><div class="nex-tick">{escape(m["tick"])}</div>'
-                f'<strong>{escape(m["filename"])}</strong></div>',
+                f'<div class="nex-bubble-b"><div class="nex-tick">{escape(m["tick"])}</div></div>',
                 unsafe_allow_html=True,
             )
             if m.get("bytes"):
@@ -405,42 +405,40 @@ else:
                     use_container_width=True,
                 )
 
-# Compact attach toggle (keeps the screen clean until tapped)
-if st.button("+ Attach files" if not st.session_state["attach_open"] else "Hide attachments", use_container_width=True):
-    st.session_state["attach_open"] = not st.session_state["attach_open"]
-    st.rerun()
-
-uploaded_files = None
-if st.session_state["attach_open"]:
-    uploaded_files = st.file_uploader(
-        "Attach files",
-        type=["png", "jpg", "jpeg", "webp", "pdf", "zip", "csv", "txt", "md"],
-        accept_multiple_files=True,
-        key=f"uploader_{mode}",
+# Native attachment inside the typing bar (Streamlit 1.42+)
+try:
+    submitted = st.chat_input(
+        f"Ask NEXORA ({mode})...",
+        accept_file="multiple",
+        file_type=["png", "jpg", "jpeg", "webp", "pdf", "zip", "csv", "txt", "md"],
+        key=f"chat_in_{mode}",
     )
+    prompt_text = submitted.text if submitted is not None else None
+    files = list(submitted.files) if submitted is not None else []
+except TypeError:
+    prompt_text = st.chat_input(f"Ask NEXORA ({mode})...", key=f"chat_in_{mode}")
+    files = []
 
-prompt = st.chat_input(f"Ask NEXORA ({mode})...")
-
-if prompt is not None:
-    text = prompt.strip() or f"{mode} request"
-    files = uploaded_files or []
+if prompt_text is not None or files:
     files_count = len(files)
+    default_label = "UPI XLS" if mode == "XLS" else f"{mode} request"
+    text = (prompt_text or "").strip() or default_label
     st.session_state["mobile_chats"][mode].append({"role": "user", "text": text})
 
     if mode == "XLS":
         xlsx_bytes, info = build_upi_xlsx(files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("XLS", text, files_count, info),
+            "tick": talkative_tick("XLS", files_count, info),
             "filename": "upi_transactions.xlsx",
-            "bytes": xlsx_bytes,
+            "bytes": xlsx_bytes if info["embedded"] else None,
             "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         })
     elif mode == "DOC":
         doc_bytes = build_doc_bytes(text, files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("DOC", text, files_count),
+            "tick": talkative_tick("DOC", files_count),
             "filename": "nexora_brief.docx",
             "bytes": doc_bytes,
             "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -449,7 +447,7 @@ if prompt is not None:
         pdf_bytes = build_pdf_bytes(text, files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("PDF", text, files_count),
+            "tick": talkative_tick("PDF", files_count),
             "filename": "nexora_brief.pdf",
             "bytes": pdf_bytes,
             "mime": "application/pdf",
