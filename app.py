@@ -1,5 +1,6 @@
 import base64
 import csv
+import glob
 import hashlib
 import io
 import os
@@ -64,23 +65,34 @@ MONTHS = {
     "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
 }
 
+FORMAT_META = {
+    "XLS": ("Excel (.xlsx)", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"),
+    "PDF": ("PDF (.pdf)", "application/pdf", "pdf"),
+    "DOC": ("Word (.docx)", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"),
+}
+
 
 def load_image_uri() -> str:
     candidates = [
-        "7eb1de9d2ca2fef07c1c689fa7ccf543.jpg",
+        "b69b9a52-8626-40aa-8955-5f69b74c01dd.jpg",
+        "b69b9a52-8626-40aa-8955-5f69b74c01dd.jpeg",
+        "b69b9a52-8626-40aa-8955-5f69b74c01dd.png",
+        "b69b9a52-8626-40aa-8955-5f69b74c01dd.webp",
         "assets/nexora_bg.png",
         "assets/nexora_bg.jpg",
-        "nexora_bg.png",
-        "nexora_bg.jpg",
-        "b69b9a52-8626-40aa-8955-5f69b74c01dd.jpg",
+        "7eb1de9d2ca2fef07c1c689fa7ccf543.jpg",
     ]
     chosen = next((p for p in candidates if os.path.exists(p)), "")
+    if not chosen:
+        matches = sorted(glob.glob("b69b9a52-8626-40aa-8955-5f69b74c01dd*"))
+        chosen = matches[0] if matches else ""
     if not chosen:
         return ""
     try:
         with open(chosen, "rb") as f:
             b64 = base64.b64encode(f.read()).decode("ascii")
-        mime = "image/png" if chosen.lower().endswith(".png") else "image/jpeg"
+        ext = os.path.splitext(chosen)[1].lower()
+        mime = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
         return f"data:{mime};base64,{b64}"
     except Exception:
         return ""
@@ -601,7 +613,7 @@ def inject_composer_autosize():
         <script>
         (function() {
             const doc = window.parent ? window.parent.document : document;
-            const MIN_H = 42, MAX_H = 220;
+            const MIN_H = 44, MAX_H = 200;
 
             function resize(ta) {
                 ta.style.height = MIN_H + "px";
@@ -642,164 +654,333 @@ def inject_composer_autosize():
     )
 
 
-st.set_page_config(page_title="NEXORA Workspace", page_icon="✦", layout="wide")
+st.set_page_config(page_title="NEXORA", page_icon="✦", layout="wide")
 
 if "chats" not in st.session_state:
-    st.session_state["chats"] = {"PDF": [], "DOC": [], "XLS": []}
+    st.session_state["chats"] = {"XLS": [], "PDF": [], "DOC": []}
 if "format_choice" not in st.session_state:
     st.session_state["format_choice"] = "XLS"
 if "show_uploader" not in st.session_state:
     st.session_state["show_uploader"] = False
 
 bg_uri = load_image_uri()
-bg_css = (
-    f'background-image: linear-gradient(180deg, rgba(2,6,18,0.88) 0%, rgba(4,12,30,0.96) 100%), url("{bg_uri}");'
+bg_layer = (
+    f"""
+    .stApp::before {{
+        content: "";
+        position: fixed;
+        inset: 0;
+        background-image: linear-gradient(180deg, rgba(4,12,30,0.42) 0%, rgba(4,13,34,0.62) 65%, rgba(3,9,24,0.78) 100%), url("{bg_uri}");
+        background-size: cover;
+        background-position: center center;
+        background-repeat: no-repeat;
+        filter: brightness(1.14) contrast(1.08) saturate(1.12);
+        z-index: 0;
+        pointer-events: none;
+    }}
+    .stApp > div {{ position: relative; z-index: 1; }}
+    """
     if bg_uri
-    else "background: radial-gradient(circle at 50% 15%, #0f295c 0%, #030712 75%);"
+    else ".stApp { background: radial-gradient(circle at 50% 15%, #163a7a 0%, #050c1f 75%); }"
 )
 
 st.markdown(
-    """
+    f"""
     <style>
-    html, body, .stApp { writing-mode: horizontal-tb !important; transform: none !important; color: #F8FAFC; }
-    .stApp { """ + bg_css + """ background-size: cover; background-position: center; background-attachment: fixed; }
-    header[data-testid='stHeader'] { background: rgba(2,6,18,0.45) !important; backdrop-filter: blur(8px); }
-
-    .block-container {
-        max-width: 960px !important;
+    html, body, .stApp {{
+        writing-mode: horizontal-tb !important;
+        transform: none !important;
+        color: #F8FAFC;
+    }}
+    {bg_layer}
+    header[data-testid='stHeader'] {{
+        background: rgba(2,6,18,0.45) !important;
+        backdrop-filter: blur(8px);
+    }}
+    .block-container {{
+        max-width: 1180px !important;
         margin: 0 auto !important;
-        min-height: calc(100vh - 2.5rem) !important;
-        display: flex !important;
-        flex-direction: column !important;
-        padding: 1.5rem 1.25rem 1.5rem 1.25rem !important;
-    }
+        padding: 1.15rem 1.5rem 2.2rem 1.5rem !important;
+    }}
 
-    div[data-testid='stVerticalBlock'] > div:has(div[data-testid='stForm']) {
-        margin-top: auto !important;
-        position: sticky !important;
-        bottom: 0.75rem !important;
-        z-index: 50 !important;
-    }
+    /* Top bar */
+    .nex-brand-left {{
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        font-size: 1.05rem;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        color: #FFFFFF;
+    }}
+    .nex-ws-pill {{
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.28rem 0.72rem;
+        border-radius: 999px;
+        font-size: 0.78rem;
+        background: rgba(15, 31, 66, 0.85);
+        border: 1px solid rgba(125, 211, 252, 0.32);
+        color: #DBEAFE;
+    }}
+    .nex-top-icons {{
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
+        color: #CBD5E1;
+        font-size: 0.9rem;
+    }}
+    .nex-icon-dot {{
+        width: 34px;
+        height: 34px;
+        border-radius: 999px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(12, 26, 56, 0.8);
+        border: 1px solid rgba(147, 197, 253, 0.25);
+    }}
 
-    div[data-testid='stForm'] > div[data-testid='stVerticalBlock'] > div[data-testid='stHorizontalBlock'] {
+    /* Right-aligned big NEXORA display wordmark above the fold */
+    .nex-display-right {{
+        text-align: right;
+        font-size: clamp(2.1rem, 4.4vw, 3.6rem);
+        font-weight: 500;
+        letter-spacing: 0.36em;
+        color: #F1F5F9;
+        text-shadow: 0 0 28px rgba(56, 189, 248, 0.45);
+        margin: 0.4rem 0 0.8rem 0;
+        line-height: 1.05;
+        user-select: none;
+    }}
+
+    /* Center hero */
+    .nex-hero {{
+        text-align: center;
+        padding: 1.5rem 0 1.4rem 0;
+    }}
+    .nex-hero-title {{
+        font-size: clamp(2rem, 4vw, 3.15rem);
+        font-weight: 600;
+        color: #FFFFFF;
+        letter-spacing: -0.01em;
+        margin: 0;
+    }}
+    .nex-hero-accent {{
+        color: #38BDF8;
+    }}
+    .nex-hero-sub {{
+        margin-top: 0.65rem;
+        color: #CBD5E1;
+        font-size: 0.95rem;
+        letter-spacing: 0.14em;
+    }}
+
+    /* Right-side Export drawer */
+    div[data-testid='stPopover'] > button {{
+        width: 100%;
+        border-radius: 18px !important;
+        background: rgba(7, 18, 42, 0.88) !important;
+        border: 1px solid rgba(96, 165, 250, 0.45) !important;
+        color: #F8FAFC !important;
+        padding: 0.65rem 0.9rem !important;
+        font-weight: 600 !important;
+        box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45) !important;
+    }}
+
+    /* Chat turns & file cards */
+    .nex-turn-user {{
+        background: rgba(15, 39, 86, 0.86);
+        border: 1px solid rgba(125, 211, 252, 0.3);
+        border-radius: 16px;
+        padding: 0.85rem 1rem;
+        margin-bottom: 0.65rem;
+        overflow-wrap: anywhere;
+    }}
+    .nex-turn-bot {{
+        background: rgba(9, 24, 54, 0.92);
+        border: 1px solid rgba(59, 130, 246, 0.38);
+        border-radius: 16px;
+        padding: 0.9rem 1rem;
+        margin-bottom: 0.85rem;
+        overflow-wrap: anywhere;
+    }}
+    .nex-turn-role {{
+        font-size: 0.74rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: #7DD3FC;
+        font-weight: 700;
+        margin-bottom: 0.3rem;
+    }}
+    .nex-file-card {{
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        margin-top: 0.7rem;
+        padding: 0.7rem 0.9rem;
+        border-radius: 12px;
+        background: rgba(2, 10, 26, 0.78);
+        border: 1px solid rgba(147, 197, 253, 0.24);
+        flex-wrap: wrap;
+    }}
+    .nex-ready-pill {{
+        font-size: 0.72rem;
+        font-weight: 700;
+        padding: 0.2rem 0.55rem;
+        border-radius: 999px;
+        background: rgba(16, 185, 129, 0.18);
+        border: 1px solid rgba(52, 211, 153, 0.5);
+        color: #6EE7B7;
+    }}
+
+    /* Composer capsule */
+    .nex-composer-wrap {{
+        max-width: 820px;
+        margin: 1.5rem auto 0 auto;
+    }}
+    div[data-testid='stForm'] {{
+        background: rgba(7, 18, 42, 0.92) !important;
+        border: 1px solid rgba(56, 189, 248, 0.55) !important;
+        border-radius: 999px !important;
+        padding: 0.32rem 0.45rem 0.32rem 0.45rem !important;
+        box-shadow: 0 0 28px rgba(14, 165, 233, 0.28) !important;
+    }}
+    div[data-testid='stForm'] [data-testid='InputInstructions'] {{
+        display: none !important;
+    }}
+    div[data-testid='stForm'] > div[data-testid='stVerticalBlock'] > div[data-testid='stHorizontalBlock'] {{
         flex-wrap: nowrap !important;
-        align-items: flex-end !important;
-        gap: 0.5rem !important;
-    }
-    div[data-testid='stForm'] > div[data-testid='stVerticalBlock'] > div[data-testid='stHorizontalBlock'] > div:last-child {
-        flex: 0 0 56px !important;
-        width: 56px !important;
-        min-width: 56px !important;
-    }
-
-    div[data-testid='stForm'] {
-        background: rgba(8, 20, 44, 0.96) !important;
-        border: 1px solid rgba(125,211,252,0.55) !important;
-        border-radius: 24px !important;
-        padding: 0.45rem 0.6rem 0.45rem 1rem !important;
-        box-shadow: 0 12px 36px rgba(0,0,0,0.55), 0 0 24px rgba(59,130,246,0.22) !important;
-    }
-    div[data-testid='stForm'] [data-testid='InputInstructions'] { display: none !important; }
-    div[data-testid='stForm'] textarea {
+        align-items: center !important;
+        gap: 0.35rem !important;
+    }}
+    div[data-testid='stForm'] textarea {{
         background: transparent !important;
         color: #F8FAFC !important;
         border: none !important;
         box-shadow: none !important;
         resize: none !important;
-        line-height: 1.5 !important;
+        line-height: 1.45 !important;
+        padding-top: 0.55rem !important;
+        padding-bottom: 0.4rem !important;
         transition: height 120ms ease-out;
-    }
-    div[data-testid='stForm'] button[kind='formSubmit'] {
-        height: 44px !important;
-        min-height: 44px !important;
-        width: 52px !important;
+    }}
+    div[data-testid='stForm'] button[kind='formSubmit'] {{
+        height: 42px !important;
+        min-height: 42px !important;
+        width: 42px !important;
         border-radius: 999px !important;
         padding: 0 !important;
-    }
-
-    .nex-ws-top { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-bottom: 0.85rem; border-bottom: 1px solid rgba(147,197,253,0.18); margin-bottom: 1rem; }
-    .nex-ws-brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; letter-spacing: 0.08em; }
-    .nex-ws-badge { font-size: 0.72rem; padding: 0.18rem 0.55rem; border-radius: 999px; background: rgba(37,99,235,0.25); border: 1px solid rgba(147,197,253,0.45); color: #BFDBFE; }
-    .nex-empty { text-align: center; padding: 3.2rem 1rem 2rem 1rem; }
-    .nex-empty-title { font-size: 1.85rem; font-weight: 600; color: #F8FAFC; margin-bottom: 0.4rem; }
-    .nex-empty-sub { color: #94A3B8; font-size: 0.98rem; }
-    .nex-turn-user { background: rgba(15, 39, 86, 0.88); border: 1px solid rgba(125,211,252,0.28); border-radius: 16px; padding: 0.85rem 1rem; margin-bottom: 0.65rem; overflow-wrap: anywhere; }
-    .nex-turn-role { font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: #93C5FD; margin-bottom: 0.3rem; font-weight: 700; }
-    .nex-turn-bot { background: rgba(9, 24, 54, 0.94); border: 1px solid rgba(59,130,246,0.38); border-radius: 16px; padding: 0.9rem 1rem; margin-bottom: 0.85rem; overflow-wrap: anywhere; }
-    .nex-file-card { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 12px; background: rgba(2, 10, 26, 0.78); border: 1px solid rgba(147,197,253,0.24); flex-wrap: wrap; }
-    .nex-file-meta { display: flex; align-items: center; gap: 0.65rem; }
-    .nex-file-ext { font-size: 0.72rem; font-weight: 800; padding: 0.25rem 0.45rem; border-radius: 6px; background: #1D4ED8; color: #FFFFFF; }
-    .nex-ready-pill { font-size: 0.74rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(16,185,129,0.18); border: 1px solid rgba(52,211,153,0.5); color: #6EE7B7; }
-    div[data-testid='stButton'] > button { border-radius: 12px; background: rgba(12, 28, 62, 0.88); border: 1px solid rgba(147, 197, 253, 0.35); color: #F8FAFC; }
+        background: #2563EB !important;
+        border: none !important;
+        color: #FFFFFF !important;
+        font-weight: 700 !important;
+    }}
+    .nex-plus-btn div[data-testid='stButton'] > button {{
+        height: 42px !important;
+        min-height: 42px !important;
+        width: 42px !important;
+        border-radius: 999px !important;
+        padding: 0 !important;
+        background: rgba(15, 31, 66, 0.92) !important;
+        border: 1px solid rgba(125, 211, 252, 0.45) !important;
+        color: #E0F2FE !important;
+        font-size: 1.2rem !important;
+    }}
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-section = st.session_state["format_choice"]
-
-h1, h2, h3 = st.columns([5, 3, 2], vertical_alignment="center")
-with h1:
+# Top bar
+tb1, tb2, tb3 = st.columns([5, 3, 2], vertical_alignment="center")
+with tb1:
     st.markdown(
-        '<div class="nex-ws-brand"><span>✦ NEXORA</span><span class="nex-ws-badge">Workspace</span></div>',
+        '<div class="nex-brand-left"><span>✦ NEXORA</span><span class="nex-ws-pill">Workspace</span></div>',
         unsafe_allow_html=True,
     )
-with h2:
-    st.session_state["format_choice"] = st.selectbox(
-        "Output format",
-        ["XLS", "PDF", "DOC"],
-        index=["XLS", "PDF", "DOC"].index(section),
-        label_visibility="collapsed",
+with tb2:
+    st.caption(f"Active Export: {FORMAT_META[st.session_state['format_choice']][0]}")
+with tb3:
+    st.markdown(
+        '<div class="nex-top-icons">'
+        '<span class="nex-icon-dot">🕒</span>'
+        '<span class="nex-icon-dot">⚙</span>'
+        '<span class="nex-icon-dot">👤</span>'
+        '</div>',
+        unsafe_allow_html=True,
     )
-with h3:
-    if st.button("＋ Attach", key="ws_attach_btn", use_container_width=True):
-        st.session_state["show_uploader"] = not st.session_state["show_uploader"]
+
+# Main workspace + collapsible right-side Export bar
+main_col, export_col = st.columns([7.8, 2.2], vertical_alignment="top")
+
+with export_col:
+    with st.popover(f"Export  ({st.session_state['format_choice']})  ›", use_container_width=True):
+        st.caption("Choose target format")
+        for code, (label, _, _) in FORMAT_META.items():
+            active = st.session_state["format_choice"] == code
+            btn_label = f"{'✓ ' if active else ''}{label}"
+            if st.button(btn_label, key=f"exp_opt_{code}", use_container_width=True):
+                st.session_state["format_choice"] = code
+                st.rerun()
+        st.divider()
+        if st.button("Add files", key="exp_add_files", use_container_width=True):
+            st.session_state["show_uploader"] = True
+            st.rerun()
 
 section = st.session_state["format_choice"]
 history = st.session_state["chats"][section]
 
-if not history:
-    st.markdown(
-        '<div class="nex-empty">'
-        '<div class="nex-empty-title">How can I help you today?</div>'
-        '<div class="nex-empty-sub">From scattered files and PDFs to finished spreadsheets &amp; reports.</div>'
-        '</div>',
-        unsafe_allow_html=True,
-    )
-else:
-    for i, item in enumerate(history):
-        if item["role"] == "user":
-            st.markdown(
-                f'<div class="nex-turn-user"><div class="nex-turn-role">You</div>{escape(item["text"]).replace(chr(10), "<br>")}</div>',
-                unsafe_allow_html=True,
-            )
-        else:
-            ext = item["filename"].rsplit(".", 1)[-1].upper() if "." in item["filename"] else section
-            st.markdown(
-                f'<div class="nex-turn-bot">'
-                f'<div class="nex-turn-role">✦ NEXORA</div>'
-                f'<div>{escape(item["summary"])}</div>'
-                f'<div class="nex-file-card">'
-                f'<div class="nex-file-meta"><span class="nex-file-ext">{escape(ext)}</span><strong>{escape(item["filename"])}</strong></div>'
-                f'<span class="nex-ready-pill">Ready</span>'
-                f'</div>'
-                f'</div>',
-                unsafe_allow_html=True,
-            )
-            st.download_button(
-                f"Export ↓ ({item['filename']})",
-                data=item["file_bytes"],
-                file_name=item["filename"],
-                mime=item["mime"],
-                key=f"export_{section}_{i}",
-                use_container_width=True,
-            )
+with main_col:
+    st.markdown('<div class="nex-display-right">NEXORA</div>', unsafe_allow_html=True)
+
+    if not history:
+        st.markdown(
+            '<div class="nex-hero">'
+            '<h1 class="nex-hero-title">How can I help you <span class="nex-hero-accent">today?</span></h1>'
+            '<div class="nex-hero-sub">From scattered information to finished work.</div>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+    else:
+        for i, item in enumerate(history):
+            if item["role"] == "user":
+                st.markdown(
+                    f'<div class="nex-turn-user"><div class="nex-turn-role">You</div>{escape(item["text"]).replace(chr(10), "<br>")}</div>',
+                    unsafe_allow_html=True,
+                )
+            else:
+                ext = item["filename"].rsplit(".", 1)[-1].upper() if "." in item["filename"] else section
+                st.markdown(
+                    f'<div class="nex-turn-bot">'
+                    f'<div class="nex-turn-role">✦ NEXORA</div>'
+                    f'<div>{escape(item["summary"])}</div>'
+                    f'<div class="nex-file-card">'
+                    f'<div><strong>{escape(ext)}</strong> · {escape(item["filename"])}</div>'
+                    f'<span class="nex-ready-pill">Ready</span>'
+                    f'</div>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+                st.download_button(
+                    f"Export ↓ ({item['filename']})",
+                    data=item["file_bytes"],
+                    file_name=item["filename"],
+                    mime=item["mime"],
+                    key=f"export_{section}_{i}",
+                    use_container_width=True,
+                )
+
+# Composer dock at bottom
+st.markdown('<div class="nex-composer-wrap">', unsafe_allow_html=True)
 
 uploaded = []
 upi_mode = False
 if st.session_state["show_uploader"]:
     uploaded = st.file_uploader(
-        "Upload files (PDF, ZIP, images, CSV, TXT, MD)",
+        "Add files (PDF, ZIP, images, CSV, TXT, MD)",
         type=["png", "jpg", "jpeg", "webp", "zip", "pdf", "csv", "txt", "md"],
         accept_multiple_files=True,
     )
@@ -808,16 +989,26 @@ if st.session_state["show_uploader"]:
 
 inject_composer_autosize()
 with st.form("nexora_prompt_form", clear_on_submit=True):
-    fc1, fc2 = st.columns([0.9, 0.1], vertical_alignment="bottom")
-    with fc1:
+    c_plus, c_input, c_send = st.columns([0.08, 0.84, 0.08], vertical_alignment="center")
+    with c_plus:
+        st.markdown('<div class="nex-plus-btn">', unsafe_allow_html=True)
+        toggle_files = st.form_submit_button("+", help="Add files")
+        st.markdown('</div>', unsafe_allow_html=True)
+    with c_input:
         prompt = st.text_area(
             "Prompt",
             placeholder="Ask NEXORA anything...",
-            height=42,
+            height=44,
             label_visibility="collapsed",
         )
-    with fc2:
-        submitted = st.form_submit_button("→", use_container_width=True)
+    with c_send:
+        submitted = st.form_submit_button("↑", use_container_width=True)
+
+st.markdown('</div>', unsafe_allow_html=True)
+
+if toggle_files and not (prompt or "").strip():
+    st.session_state["show_uploader"] = not st.session_state["show_uploader"]
+    st.rerun()
 
 if submitted:
     prompt_clean = (prompt or "").strip() or "Uploaded Files Report"
@@ -867,12 +1058,14 @@ if submitted:
 
         trimmed = trim_sections_to_words(all_sections, target_words)
         slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_") or "nexora_report"
+        _, mime, ext = FORMAT_META[section]
         if section == "PDF":
-            fbytes, fname, mime = build_pdf(topic, sources, trimmed, images, notes), f"{slug}.pdf", "application/pdf"
+            fbytes = build_pdf(topic, sources, trimmed, images, notes)
         elif section == "DOC":
-            fbytes, fname, mime = build_docx(topic, sources, trimmed, images, notes), f"{slug}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            fbytes = build_docx(topic, sources, trimmed, images, notes)
         else:
-            fbytes, fname, mime = build_xlsx(topic, trimmed, csvs, notes), f"{slug}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            fbytes = build_xlsx(topic, trimmed, csvs, notes)
+        fname = f"{slug}.{ext}"
 
     st.session_state["chats"][section].append({
         "role": "assistant",
