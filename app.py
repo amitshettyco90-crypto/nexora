@@ -74,17 +74,26 @@ FORMAT_META = {
 
 def load_image_uri() -> str:
     candidates = [
+        "4f0149c8c6cd312cc01daaa908814d49.jpg.jpeg",
+        "assets/4f0149c8c6cd312cc01daaa908814d49.jpg.jpeg",
+        "4f0149c8c6cd312cc01daaa908814d49.jpeg",
+        "4f0149c8c6cd312cc01daaa908814d49.jpg",
+        "1000037559.jpg",
+        "assets/1000037559.jpg",
         "b69b9a52-8626-40aa-8955-5f69b74c01dd.jpg",
         "b69b9a52-8626-40aa-8955-5f69b74c01dd.jpeg",
         "b69b9a52-8626-40aa-8955-5f69b74c01dd.png",
-        "b69b9a52-8626-40aa-8955-5f69b74c01dd.webp",
         "assets/nexora_bg.png",
         "assets/nexora_bg.jpg",
         "7eb1de9d2ca2fef07c1c689fa7ccf543.jpg",
     ]
     chosen = next((p for p in candidates if os.path.exists(p)), "")
     if not chosen:
-        matches = sorted(glob.glob("b69b9a52-8626-40aa-8955-5f69b74c01dd*"))
+        matches = sorted(
+            glob.glob("4f0149c8c6cd312cc01daaa908814d49*")
+            or glob.glob("1000037559*")
+            or glob.glob("b69b9a52-8626-40aa-8955-5f69b74c01dd*")
+        )
         chosen = matches[0] if matches else ""
     if not chosen:
         return ""
