@@ -44,7 +44,7 @@ MAX_BYTES = 3 * 1024 * 1024
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 TIMEOUT_SEC = 10
 DEFAULT_FULL_WORDS = 1800
-HEADERS = {"User-Agent": "Nexora/0.8 (https://github.com/amitshettyco90-crypto/nexora)"}
+HEADERS = {"User-Agent": "Nexora/0.9 (https://github.com/amitshettyco90-crypto/nexora)"}
 
 DOC_THEME = {
     "primary": "1E3A8A",
@@ -71,12 +71,12 @@ MONTHS = {
 
 def load_image_uri() -> str:
     candidates = [
-        "b69b9a52-8626-40aa-8955-5f69b74c01dd.jpg",
-        "assets/nexora_hero.png",
-        "assets/nexora_bg.png",
         "7eb1de9d2ca2fef07c1c689fa7ccf543.jpg",
+        "assets/nexora_bg.png",
+        "assets/nexora_bg.jpg",
         "nexora_bg.png",
         "nexora_bg.jpg",
+        "b69b9a52-8626-40aa-8955-5f69b74c01dd.jpg",
     ]
     chosen = next((p for p in candidates if os.path.exists(p)), "")
     if not chosen:
@@ -503,29 +503,34 @@ if "active_tool" not in st.session_state:
 if "show_uploader" not in st.session_state:
     st.session_state["show_uploader"] = False
 
-hero_uri = load_image_uri()
+bg_uri = load_image_uri()
 bg_css = (
-    f'background-image: linear-gradient(180deg, rgba(2,6,18,0.62) 0%, rgba(4,12,30,0.88) 100%), url("{hero_uri}");'
-    if hero_uri
-    else "background: radial-gradient(circle at 50% 25%, #0f295c 0%, #030712 72%);"
+    f'background-image: linear-gradient(180deg, rgba(2,6,18,0.84) 0%, rgba(4,12,30,0.94) 100%), url("{bg_uri}");'
+    if bg_uri
+    else "background: radial-gradient(circle at 50% 20%, #0f295c 0%, #030712 72%);"
 )
 
 st.markdown(
     "<style>"
     "html, body, .stApp { writing-mode: horizontal-tb !important; transform: none !important; color: #F8FAFC; }"
     ".stApp { " + bg_css + " background-size: cover; background-position: center; background-attachment: fixed; }"
-    ".block-container { max-width: 980px !important; margin: 0 auto !important; padding-top: 1.5rem !important; }"
-    ".nex-hero { text-align: center; padding: 1.2rem 0 1.4rem 0; }"
-    ".nex-mark { font-size: 3.1rem; font-weight: 800; color: #93C5FD; text-shadow: 0 0 28px rgba(59,130,246,0.9); line-height: 1; }"
-    ".nex-title { font-size: 2.6rem; letter-spacing: 0.36em; font-weight: 600; margin-top: 0.35rem; color: #FFFFFF; }"
-    ".nex-sub { color: #CBD5E1; letter-spacing: 0.22em; font-size: 0.9rem; margin-top: 0.35rem; }"
-    ".nex-pillbar { display: flex; justify-content: center; gap: 1.4rem; margin-top: 1.5rem; font-size: 0.78rem; letter-spacing: 0.24em; color: #93C5FD; flex-wrap: wrap; }"
-    "div[data-testid='stForm'] { background: rgba(10, 22, 48, 0.72); border: 1px solid rgba(125,211,252,0.55); border-radius: 999px; padding: 0.45rem 1rem; box-shadow: 0 0 26px rgba(59,130,246,0.38); }"
-    "@media (max-width: 768px) { .nex-title { font-size: 1.9rem; letter-spacing: 0.22em; } div[data-testid='stForm'] { border-radius: 22px; } }"
+    "header[data-testid='stHeader'] { background: rgba(2,6,18,0.45) !important; backdrop-filter: blur(8px); }"
+    ".block-container { max-width: 980px !important; margin: 0 auto !important; padding: 3.2rem 1.25rem 3rem 1.25rem !important; }"
+    ".nex-topbar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1.4rem; flex-wrap: wrap; }"
+    ".nex-hero { text-align: center; padding: 0.5rem 0 1.4rem 0; }"
+    ".nex-mark { font-size: 2.7rem; font-weight: 800; color: #93C5FD; text-shadow: 0 0 24px rgba(59,130,246,0.75); line-height: 1; }"
+    ".nex-title { font-size: 2.4rem; letter-spacing: 0.34em; font-weight: 600; margin-top: 0.35rem; color: #FFFFFF; }"
+    ".nex-sub { color: #CBD5E1; letter-spacing: 0.2em; font-size: 0.9rem; margin-top: 0.35rem; }"
+    ".nex-cards-wrap { margin-top: 1.1rem; }"
+    ".nex-pillbar { display: flex; justify-content: center; gap: 1.4rem; margin-top: 1.35rem; font-size: 0.78rem; letter-spacing: 0.24em; color: #93C5FD; flex-wrap: wrap; }"
+    "div[data-testid='stForm'] { background: rgba(10, 22, 48, 0.85); border: 1px solid rgba(125,211,252,0.55); border-radius: 999px; padding: 0.45rem 1rem; box-shadow: 0 0 24px rgba(59,130,246,0.32); }"
+    "div[data-testid='stButton'] > button { min-height: 68px; border-radius: 16px; background: rgba(10, 24, 54, 0.78); border: 1px solid rgba(147, 197, 253, 0.35); color: #F8FAFC; white-space: pre-line; }"
+    "@media (max-width: 768px) { .nex-title { font-size: 1.8rem; letter-spacing: 0.2em; } div[data-testid='stForm'] { border-radius: 22px; } }"
     "</style>",
     unsafe_allow_html=True,
 )
 
+# Clean top control bar (never overlapping browser chrome)
 t1, t2, t3 = st.columns([5, 3, 2], vertical_alignment="center")
 with t1:
     st.markdown("**✦ NEXORA**  `Unlimited • Auth paused`")
@@ -537,9 +542,10 @@ with t2:
         label_visibility="collapsed",
     )
 with t3:
-    if st.button("📎 Attach", use_container_width=True):
+    if st.button("📎 Attach", key="top_attach_btn", use_container_width=True):
         st.session_state["show_uploader"] = not st.session_state["show_uploader"]
 
+# Single clean hero header (no baked-in mockup text collision)
 st.markdown(
     '<div class="nex-hero">'
     '<div class="nex-mark">N</div>'
@@ -549,6 +555,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# Single prompt input
 with st.form("nexora_prompt_form", clear_on_submit=True):
     fc1, fc2 = st.columns([8.5, 1.5], vertical_alignment="center")
     with fc1:
@@ -556,6 +563,7 @@ with st.form("nexora_prompt_form", clear_on_submit=True):
     with fc2:
         submitted = st.form_submit_button("→", use_container_width=True)
 
+# 5 action cards
 cards = [
     ("Process Documents", "📄", "PDF"),
     ("Analyse Data", "📊", "DOC"),
@@ -563,6 +571,7 @@ cards = [
     ("Export Files", "📥", st.session_state["format_choice"]),
     ("More Tools", "⚙️", st.session_state["format_choice"]),
 ]
+st.markdown('<div class="nex-cards-wrap"></div>', unsafe_allow_html=True)
 cols = st.columns(5)
 for col, (label, icon, target_fmt) in zip(cols, cards):
     with col:
