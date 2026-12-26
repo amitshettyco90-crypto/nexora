@@ -1,7 +1,10 @@
 import base64
 import io
+import json
 from pathlib import Path
 import re
+import urllib.parse
+import urllib.request
 import zipfile
 from collections import defaultdict
 from datetime import datetime
@@ -12,9 +15,11 @@ import openpyxl
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from PIL import Image, ImageOps
+from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
+from reportlab.lib.units import inch
+from reportlab.platypus import PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 import streamlit as st
 
 try:
@@ -35,6 +40,35 @@ MONTHS = {
     "jul": 7, "july": 7, "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
     "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
 }
+
+_SEARCH_CACHE: dict[str, list[dict[str, str]]] = {}
+
+_ECON_SECTIONS = [
+    ("Executive Overview & Structural Shift", [
+        "Macroeconomic assessments track how output mix, productivity, and institutions evolve over time.",
+        "Pairing headline indicators with structural constraints prevents over-reading short-term swings.",
+    ]),
+    ("Output, Growth Drivers & Sector Mix", [
+        "Household consumption, public capital expenditure, and traded services each carry distinct multipliers.",
+        "Comparing nominal and real series clarifies price effects versus volume expansion.",
+    ]),
+    ("Monetary Policy, Inflation & Credit", [
+        "Central bank policy rates, liquidity operations, and credit transmission shape borrowing costs.",
+        "Separating food/fuel volatility from core inflation helps evaluate persistence.",
+    ]),
+    ("Fiscal Policy, Taxation & Debt", [
+        "Tax buoyancy, expenditure quality, and deficit financing define medium-term fiscal space.",
+        "Capital outlays build future capacity, whereas rigid commitments constrain adjustment.",
+    ]),
+    ("Trade, Tariffs & External Balance", [
+        "Merchandise balances, services exports, remittances, and capital flows jointly govern FX pressure.",
+        "Tariff shifts and supply-chain rerouting alter sourcing costs across manufacturing tiers.",
+    ]),
+    ("Infrastructure, Logistics & Productivity", [
+        "Transport corridors, power reliability, and digital rails lower transaction friction.",
+        "Execution speed and maintenance funding determine whether assets deliver sustained returns.",
+    ]),
+]
 
 
 def _norm_date(y: int, m: int, d: int):
@@ -130,6 +164,109 @@ def _extract_images_and_notes(files):
     return extracted, notes
 
 
+def _fetch_json(url: str, timeout: float = 4.0):
+    req = urllib.request.Request(url, headers={"User-Agent": "NEXORA/1.0 (mobile-brief)"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8", errors="replace"))
+
+
+def search_topic_engine(topic: str, limit: int = 5) -> list[dict[str, str]]:
+    key = f"{topic.strip().lower()}::{limit}"
+    if key in _SEARCH_CACHE:
+        return _SEARCH_CACHE[key]
+
+    results: list[dict[str, str]] = []
+    q = urllib.parse.quote(topic.strip())
+    try:
+        data = _fetch_json(
+            f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit={limit}"
+        )
+        for item in data.get("query", {}).get("search", [])[:limit]:
+            title = item.get("title", "")
+            snippet = re.sub(r"<[^>]+>", "", item.get("snippet", "")).strip()
+            if title:
+                results.append({
+                    "source": "Wikipedia",
+                    "title": title,
+                    "snippet": snippet or "Reference entry.",
+                    "url": f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}",
+                })
+    except Exception:
+        pass
+
+    if not results:
+        try:
+            ddg = _fetch_json(
+                f"https://api.duckduckgo.com/?q={q}&format=json&no_html=1&skip_disambig=1"
+            )
+            abstract = (ddg.get("AbstractText") or "").strip()
+            if abstract:
+                results.append({
+                    "source": ddg.get("AbstractSource") or "DuckDuckGo",
+                    "title": ddg.get("Heading") or topic,
+                    "snippet": abstract,
+                    "url": ddg.get("AbstractURL") or "",
+                })
+            for t in ddg.get("RelatedTopics", [])[:limit]:
+                if isinstance(t, dict) and t.get("Text"):
+                    results.append({
+                        "source": "DuckDuckGo",
+                        "title": t.get("Text", "")[:60],
+                        "snippet": t.get("Text", ""),
+                        "url": t.get("FirstURL") or "",
+                    })
+        except Exception:
+            pass
+
+    _SEARCH_CACHE[key] = results
+    return results
+
+
+def _parse_doc_request(prompt: str, default_pages: int = 4, max_pages: int = 40):
+    text = (prompt or "").strip()
+    m_topic = re.search(r"""topic\s*["']([^"']+)["']""", text, re.IGNORECASE)
+    if m_topic:
+        topic = m_topic.group(1).strip()
+    else:
+        cleaned = re.sub(r"\b\d+\s*pages?\b", "", text, flags=re.IGNORECASE)
+        cleaned = re.sub(
+            r"^(make|create|generate|build)\s+(me\s+)?(a|an)?\s*(pdf|doc|docx|word)?\s*(of|for|on)?\s*",
+            "",
+            cleaned,
+            flags=re.IGNORECASE,
+        )
+        topic = cleaned.strip(" \"'.,") or "General Brief"
+
+    m_pages = re.search(r"\b(\d{1,3})\s*pages?\b", text, re.IGNORECASE)
+    pages = max(1, min(max_pages, int(m_pages.group(1)))) if m_pages else default_pages
+    return topic, pages
+
+
+def _section_blocks(topic: str, page_num: int, total_pages: int, notes: list[str], hits: list[dict[str, str]]):
+    sec_title, bullets = _ECON_SECTIONS[(page_num - 1) % len(_ECON_SECTIONS)]
+    focus = f"{topic} — {sec_title}"
+    paras = [
+        f"Section {page_num} of {total_pages}: {focus}.",
+        bullets[0],
+        bullets[1],
+    ]
+    if hits:
+        hit = hits[(page_num - 1) % len(hits)]
+        paras.append(f"Search reference ({hit['source']} — {hit['title']}): {hit['snippet']}")
+    if page_num == 1 and notes:
+        paras.append("Attached notes: " + " | ".join(notes[:5]))
+
+    rows = [
+        ["Source", "Reference Title", "Link / Note"],
+    ]
+    if hits:
+        for h in hits[:3]:
+            rows.append([h["source"], h["title"][:36], h["url"][:48] or "Indexed summary"])
+    else:
+        rows.append(["Fallback", topic[:36], "Offline search unavailable; template used"])
+    return focus, paras, rows
+
+
 def build_upi_xlsx(files, max_w: int = 180, max_h: int = 320):
     extracted, notes = _extract_images_and_notes(files)
     grouped = defaultdict(list)
@@ -195,48 +332,86 @@ def build_upi_xlsx(files, max_w: int = 180, max_h: int = 320):
     }
 
 
-def build_doc_bytes(prompt: str, files) -> bytes:
+def build_doc_bytes(prompt: str, files) -> tuple[bytes, int]:
     _, notes = _extract_images_and_notes(files)
+    topic, target_pages = _parse_doc_request(prompt, default_pages=3, max_pages=40)
+    hits = search_topic_engine(topic, limit=6)
+
     doc = Document()
-    doc.add_heading("NEXORA Project Brief", level=0)
-    doc.add_paragraph(prompt.strip() or "Mobile DOC export")
-    for n in notes:
-        doc.add_paragraph(n)
+    doc.add_heading(f"NEXORA Brief: {topic}", level=0)
+    doc.add_paragraph(f"Prompt: {prompt.strip() or topic}")
+    doc.add_paragraph(f"Target length: {target_pages} pages | Search hits: {len(hits)}")
+
+    for p in range(1, target_pages + 1):
+        focus, paras, rows = _section_blocks(topic, p, target_pages, notes, hits)
+        doc.add_heading(focus, level=1)
+        for para in paras:
+            doc.add_paragraph(para)
+        tbl = doc.add_table(rows=len(rows), cols=3)
+        for r_i, row in enumerate(rows):
+            for c_i, val in enumerate(row):
+                tbl.cell(r_i, c_i).text = val
+        if p < target_pages:
+            doc.add_page_break()
+
     buf = io.BytesIO()
     doc.save(buf)
-    return buf.getvalue()
+    return buf.getvalue(), len(hits)
 
 
-def build_pdf_bytes(prompt: str, files) -> bytes:
+def build_pdf_bytes(prompt: str, files) -> tuple[bytes, int]:
     _, notes = _extract_images_and_notes(files)
+    topic, target_pages = _parse_doc_request(prompt, default_pages=3, max_pages=40)
+    hits = search_topic_engine(topic, limit=6)
+
     buf = io.BytesIO()
     pdf = SimpleDocTemplate(
         buf, pagesize=A4, leftMargin=44, rightMargin=44, topMargin=44, bottomMargin=44
     )
     styles = getSampleStyleSheet()
-    story = [
-        Paragraph("NEXORA Mobile Brief", styles["Title"]),
-        Spacer(1, 12),
-        Paragraph(escape(prompt.strip() or "Mobile PDF export"), styles["BodyText"]),
-        Spacer(1, 10),
-    ]
-    for n in notes:
-        story.append(Paragraph(escape(n), styles["BodyText"]))
+    story = []
+
+    for p in range(1, target_pages + 1):
+        focus, paras, rows = _section_blocks(topic, p, target_pages, notes, hits)
+        if p == 1:
+            story.append(Paragraph(escape(f"NEXORA Brief — {topic}"), styles["Title"]))
+            story.append(Spacer(1, 8))
+            story.append(Paragraph(escape(f"Request: {prompt.strip() or topic}"), styles["Italic"]))
+            story.append(Spacer(1, 14))
+        story.append(Paragraph(escape(focus), styles["Heading2"]))
         story.append(Spacer(1, 6))
+        for para in paras:
+            story.append(Paragraph(escape(para), styles["BodyText"]))
+            story.append(Spacer(1, 8))
+
+        tbl = Table(rows, colWidths=[1.2 * inch, 2.2 * inch, 2.6 * inch])
+        tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E293B")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+            ("PADDING", (0, 0), (-1, -1), 5),
+        ]))
+        story.append(Spacer(1, 6))
+        story.append(tbl)
+        if p < target_pages:
+            story.append(PageBreak())
+
     pdf.build(story)
-    return buf.getvalue()
+    return buf.getvalue(), len(hits)
 
 
-def talkative_tick(mode: str, files_count: int, info: dict | None = None) -> str:
+def talkative_tick(mode: str, files_count: int, info: dict | None = None, prompt: str = "", hits_count: int = 0) -> str:
     if mode == "XLS" and info:
         if info["embedded"] == 0:
             return "No screenshots attached — tap the paperclip in the typing bar to add UPI images."
         unv = info["unverified"]
         tail = f" {unv} went to Unverified." if unv else " Every date matched."
         return f"Packed {info['embedded']} screenshots across {info['dates']} dates.{tail}"
-    if mode == "PDF":
-        return f"PDF brief ready ({files_count} file{'s' if files_count != 1 else ''})."
-    return f"DOC draft ready ({files_count} file{'s' if files_count != 1 else ''})."
+    topic, pages = _parse_doc_request(prompt, default_pages=3, max_pages=40)
+    kind = "PDF" if mode == "PDF" else "DOC"
+    src_note = f"{hits_count} search hit{'s' if hits_count != 1 else ''}" if hits_count else "fallback notes"
+    return f"{kind} ready — {pages} pages on “{topic}” ({src_note}, {files_count} file{'s' if files_count != 1 else ''})."
 
 
 def _bg_css(filename: str = BG_FILENAME) -> str:
@@ -405,7 +580,6 @@ else:
                     use_container_width=True,
                 )
 
-# Native attachment inside the typing bar (Streamlit 1.42+)
 try:
     submitted = st.chat_input(
         f"Ask NEXORA ({mode})...",
@@ -429,25 +603,25 @@ if prompt_text is not None or files:
         xlsx_bytes, info = build_upi_xlsx(files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("XLS", files_count, info),
+            "tick": talkative_tick("XLS", files_count, info, prompt=text),
             "filename": "upi_transactions.xlsx",
             "bytes": xlsx_bytes if info["embedded"] else None,
             "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         })
     elif mode == "DOC":
-        doc_bytes = build_doc_bytes(text, files)
+        doc_bytes, hits_count = build_doc_bytes(text, files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("DOC", files_count),
+            "tick": talkative_tick("DOC", files_count, prompt=text, hits_count=hits_count),
             "filename": "nexora_brief.docx",
             "bytes": doc_bytes,
             "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         })
     else:
-        pdf_bytes = build_pdf_bytes(text, files)
+        pdf_bytes, hits_count = build_pdf_bytes(text, files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("PDF", files_count),
+            "tick": talkative_tick("PDF", files_count, prompt=text, hits_count=hits_count),
             "filename": "nexora_brief.pdf",
             "bytes": pdf_bytes,
             "mime": "application/pdf",
