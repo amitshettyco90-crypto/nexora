@@ -659,40 +659,85 @@ bg_css = (
 )
 
 st.markdown(
-    "<style>"
-    "html, body, .stApp { writing-mode: horizontal-tb !important; transform: none !important; color: #F8FAFC; }"
-    ".stApp { " + bg_css + " background-size: cover; background-position: center; background-attachment: fixed; }"
-    "header[data-testid='stHeader'] { background: rgba(2,6,18,0.45) !important; backdrop-filter: blur(8px); }"
-    ".block-container { max-width: 920px !important; margin: 0 auto !important; padding: 2.4rem 1.25rem 3rem 1.25rem !important; }"
-    ".nex-ws-shell { border: 1px solid rgba(125,211,252,0.28); border-radius: 22px; background: rgba(5, 14, 34, 0.78); padding: 1.15rem 1.25rem 1.35rem 1.25rem; box-shadow: 0 18px 48px rgba(0,0,0,0.45); }"
-    ".nex-ws-top { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-bottom: 0.9rem; border-bottom: 1px solid rgba(147,197,253,0.16); margin-bottom: 1rem; }"
-    ".nex-ws-brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; letter-spacing: 0.08em; }"
-    ".nex-ws-badge { font-size: 0.72rem; padding: 0.18rem 0.55rem; border-radius: 999px; background: rgba(37,99,235,0.25); border: 1px solid rgba(147,197,253,0.45); color: #BFDBFE; }"
-    ".nex-empty { text-align: center; padding: 2.4rem 1rem 2.1rem 1rem; }"
-    ".nex-empty-title { font-size: 1.75rem; font-weight: 600; color: #F8FAFC; margin-bottom: 0.35rem; }"
-    ".nex-empty-sub { color: #94A3B8; font-size: 0.95rem; }"
-    ".nex-turn-user { background: rgba(15, 39, 86, 0.85); border: 1px solid rgba(125,211,252,0.26); border-radius: 16px; padding: 0.85rem 1rem; margin-bottom: 0.65rem; overflow-wrap: anywhere; }"
-    ".nex-turn-role { font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: #93C5FD; margin-bottom: 0.3rem; font-weight: 700; }"
-    ".nex-turn-bot { background: rgba(9, 24, 54, 0.92); border: 1px solid rgba(59,130,246,0.35); border-radius: 16px; padding: 0.9rem 1rem; margin-bottom: 1rem; overflow-wrap: anywhere; }"
-    ".nex-file-card { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 12px; background: rgba(2, 10, 26, 0.72); border: 1px solid rgba(147,197,253,0.24); flex-wrap: wrap; }"
-    ".nex-file-meta { display: flex; align-items: center; gap: 0.65rem; }"
-    ".nex-file-ext { font-size: 0.72rem; font-weight: 800; padding: 0.25rem 0.45rem; border-radius: 6px; background: #1D4ED8; color: #FFFFFF; }"
-    ".nex-ready-pill { font-size: 0.74rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(16,185,129,0.18); border: 1px solid rgba(52,211,153,0.5); color: #6EE7B7; }"
-    "div[data-testid='stForm'] { background: rgba(8, 20, 44, 0.94); border: 1px solid rgba(125,211,252,0.5); border-radius: 22px; padding: 0.45rem 0.65rem 0.45rem 1rem; box-shadow: 0 0 24px rgba(59,130,246,0.2); }"
-    "div[data-testid='stForm'] [data-testid='InputInstructions'] { display: none !important; }"
-    "div[data-testid='stForm'] textarea { background: transparent !important; color: #F8FAFC !important; border: none !important; box-shadow: none !important; resize: none !important; line-height: 1.5 !important; transition: height 120ms ease-out; }"
-    "div[data-testid='stForm'] button[kind='formSubmit'] { min-height: 42px !important; border-radius: 999px !important; }"
-    "div[data-testid='stButton'] > button { border-radius: 12px; background: rgba(12, 28, 62, 0.85); border: 1px solid rgba(147, 197, 253, 0.35); color: #F8FAFC; }"
-    "</style>",
+    """
+    <style>
+    html, body, .stApp { writing-mode: horizontal-tb !important; transform: none !important; color: #F8FAFC; }
+    .stApp { """ + bg_css + """ background-size: cover; background-position: center; background-attachment: fixed; }
+    header[data-testid='stHeader'] { background: rgba(2,6,18,0.45) !important; backdrop-filter: blur(8px); }
+
+    .block-container {
+        max-width: 960px !important;
+        margin: 0 auto !important;
+        min-height: calc(100vh - 2.5rem) !important;
+        display: flex !important;
+        flex-direction: column !important;
+        padding: 1.5rem 1.25rem 1.5rem 1.25rem !important;
+    }
+
+    div[data-testid='stVerticalBlock'] > div:has(div[data-testid='stForm']) {
+        margin-top: auto !important;
+        position: sticky !important;
+        bottom: 0.75rem !important;
+        z-index: 50 !important;
+    }
+
+    div[data-testid='stForm'] > div[data-testid='stVerticalBlock'] > div[data-testid='stHorizontalBlock'] {
+        flex-wrap: nowrap !important;
+        align-items: flex-end !important;
+        gap: 0.5rem !important;
+    }
+    div[data-testid='stForm'] > div[data-testid='stVerticalBlock'] > div[data-testid='stHorizontalBlock'] > div:last-child {
+        flex: 0 0 56px !important;
+        width: 56px !important;
+        min-width: 56px !important;
+    }
+
+    div[data-testid='stForm'] {
+        background: rgba(8, 20, 44, 0.96) !important;
+        border: 1px solid rgba(125,211,252,0.55) !important;
+        border-radius: 24px !important;
+        padding: 0.45rem 0.6rem 0.45rem 1rem !important;
+        box-shadow: 0 12px 36px rgba(0,0,0,0.55), 0 0 24px rgba(59,130,246,0.22) !important;
+    }
+    div[data-testid='stForm'] [data-testid='InputInstructions'] { display: none !important; }
+    div[data-testid='stForm'] textarea {
+        background: transparent !important;
+        color: #F8FAFC !important;
+        border: none !important;
+        box-shadow: none !important;
+        resize: none !important;
+        line-height: 1.5 !important;
+        transition: height 120ms ease-out;
+    }
+    div[data-testid='stForm'] button[kind='formSubmit'] {
+        height: 44px !important;
+        min-height: 44px !important;
+        width: 52px !important;
+        border-radius: 999px !important;
+        padding: 0 !important;
+    }
+
+    .nex-ws-top { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding-bottom: 0.85rem; border-bottom: 1px solid rgba(147,197,253,0.18); margin-bottom: 1rem; }
+    .nex-ws-brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 700; letter-spacing: 0.08em; }
+    .nex-ws-badge { font-size: 0.72rem; padding: 0.18rem 0.55rem; border-radius: 999px; background: rgba(37,99,235,0.25); border: 1px solid rgba(147,197,253,0.45); color: #BFDBFE; }
+    .nex-empty { text-align: center; padding: 3.2rem 1rem 2rem 1rem; }
+    .nex-empty-title { font-size: 1.85rem; font-weight: 600; color: #F8FAFC; margin-bottom: 0.4rem; }
+    .nex-empty-sub { color: #94A3B8; font-size: 0.98rem; }
+    .nex-turn-user { background: rgba(15, 39, 86, 0.88); border: 1px solid rgba(125,211,252,0.28); border-radius: 16px; padding: 0.85rem 1rem; margin-bottom: 0.65rem; overflow-wrap: anywhere; }
+    .nex-turn-role { font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase; color: #93C5FD; margin-bottom: 0.3rem; font-weight: 700; }
+    .nex-turn-bot { background: rgba(9, 24, 54, 0.94); border: 1px solid rgba(59,130,246,0.38); border-radius: 16px; padding: 0.9rem 1rem; margin-bottom: 0.85rem; overflow-wrap: anywhere; }
+    .nex-file-card { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.75rem; padding: 0.75rem 0.9rem; border-radius: 12px; background: rgba(2, 10, 26, 0.78); border: 1px solid rgba(147,197,253,0.24); flex-wrap: wrap; }
+    .nex-file-meta { display: flex; align-items: center; gap: 0.65rem; }
+    .nex-file-ext { font-size: 0.72rem; font-weight: 800; padding: 0.25rem 0.45rem; border-radius: 6px; background: #1D4ED8; color: #FFFFFF; }
+    .nex-ready-pill { font-size: 0.74rem; font-weight: 700; padding: 0.2rem 0.55rem; border-radius: 999px; background: rgba(16,185,129,0.18); border: 1px solid rgba(52,211,153,0.5); color: #6EE7B7; }
+    div[data-testid='stButton'] > button { border-radius: 12px; background: rgba(12, 28, 62, 0.88); border: 1px solid rgba(147, 197, 253, 0.35); color: #F8FAFC; }
+    </style>
+    """,
     unsafe_allow_html=True,
 )
 
 section = st.session_state["format_choice"]
-history = st.session_state["chats"][section]
 
-st.markdown('<div class="nex-ws-shell">', unsafe_allow_html=True)
-
-# Top workspace bar
 h1, h2, h3 = st.columns([5, 3, 2], vertical_alignment="center")
 with h1:
     st.markdown(
@@ -713,7 +758,6 @@ with h3:
 section = st.session_state["format_choice"]
 history = st.session_state["chats"][section]
 
-# Conversation + Export cards ABOVE the composer
 if not history:
     st.markdown(
         '<div class="nex-empty">'
@@ -751,7 +795,6 @@ else:
                 use_container_width=True,
             )
 
-# Uploader drawer (appears right above composer when toggled)
 uploaded = []
 upi_mode = False
 if st.session_state["show_uploader"]:
@@ -763,10 +806,9 @@ if st.session_state["show_uploader"]:
     if section == "XLS" and uploaded:
         upi_mode = st.checkbox("Analyze, extract & embed images into Excel (Date | Screenshot 1..N)", value=True)
 
-# Composer at the bottom
 inject_composer_autosize()
 with st.form("nexora_prompt_form", clear_on_submit=True):
-    fc1, fc2 = st.columns([8.6, 1.4], vertical_alignment="bottom")
+    fc1, fc2 = st.columns([0.9, 0.1], vertical_alignment="bottom")
     with fc1:
         prompt = st.text_area(
             "Prompt",
@@ -776,8 +818,6 @@ with st.form("nexora_prompt_form", clear_on_submit=True):
         )
     with fc2:
         submitted = st.form_submit_button("→", use_container_width=True)
-
-st.markdown('</div>', unsafe_allow_html=True)
 
 if submitted:
     prompt_clean = (prompt or "").strip() or "Uploaded Files Report"
