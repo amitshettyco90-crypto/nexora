@@ -149,26 +149,59 @@ def _extract_images_and_notes(files):
     extracted, notes = [], []
     for f in files or []:
         name = getattr(f, "name", "upload")
-        raw = f.getvalue()
+        try:
+            raw = f.getvalue()
+        except Exception as exc:
+            notes.append(f"Read error ({name}): {type(exc).__name__}: {exc}")
+            continue
         low = name.lower()
         if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
             try:
                 im = Image.open(io.BytesIO(raw))
                 im.load()
                 extracted.append((name, im.convert("RGB")))
-            except Exception:
-                notes.append(f"Could not read image: {name}")
+            except Exception as exc:
+                notes.append(f"Image error ({name}): {type(exc).__name__}: {exc}")
         elif low.endswith(".pdf"):
             if pdfium is None:
                 notes.append(f"PDF renderer unavailable for {name}")
                 continue
+            doc = None
             try:
                 doc = pdfium.PdfDocument(raw)
-                for i in range(len(doc)):
-                    pil = doc[i].render(scale=1.5).to_pil().convert("RGB")
-                    extracted.append((f"{name} [p{i + 1}]", pil))
-            except Exception:
-                notes.append(f"Could not render PDF: {name}")
+                page_count = len(doc)
+                if page_count == 0:
+                    notes.append(f"PDF has 0 pages: {name}")
+                    continue
+                for i in range(page_count):
+                    page = None
+                    bitmap = None
+                    try:
+                        page = doc[i]
+                        bitmap = page.render(scale=1.5)
+                        pil = bitmap.to_pil().convert("RGB")
+                        extracted.append((f"{name} [p{i + 1}]", pil))
+                    except Exception as exc:
+                        notes.append(f"PDF page {i + 1} error ({name}): {type(exc).__name__}: {exc}")
+                    finally:
+                        if bitmap is not None:
+                            try:
+                                bitmap.close()
+                            except Exception:
+                                pass
+                        if page is not None:
+                            try:
+                                page.close()
+                            except Exception:
+                                pass
+            except Exception as exc:
+                notes.append(f"PDF error ({name}): {type(exc).__name__}: {exc}")
+            finally:
+                if doc is not None:
+                    try:
+                        doc.close()
+                    except Exception:
+                        pass
         elif low.endswith(".zip"):
             try:
                 with zipfile.ZipFile(io.BytesIO(raw)) as zf:
@@ -180,8 +213,8 @@ def _extract_images_and_notes(files):
                             im = Image.open(io.BytesIO(zf.read(info.filename)))
                             im.load()
                             extracted.append((f"{name}/{inner}", im.convert("RGB")))
-            except Exception:
-                notes.append(f"Could not open ZIP: {name}")
+            except Exception as exc:
+                notes.append(f"ZIP error ({name}): {type(exc).__name__}: {exc}")
         elif low.endswith((".txt", ".md", ".csv")):
             txt = raw.decode("utf-8", errors="replace").strip()
             if txt:
@@ -191,7 +224,6 @@ def _extract_images_and_notes(files):
 
 def _clean_pdf_text(s: str) -> str:
     txt = html.unescape(re.sub(r"<[^>]+>", " ", s or ""))
-    # Strip IPA brackets like [kaɾtaˈxena...] that break Helvetica
     txt = re.sub(r"\[[^\]]*[IPAəɪʊɔɛæθðʃʒŋɾ][^\]]*\]", "", txt)
     txt = unicodedata.normalize("NFKD", txt)
     txt = txt.encode("latin-1", "ignore").decode("latin-1")
@@ -483,7 +515,6 @@ def build_pdf_bytes(prompt: str, files) -> tuple[bytes, int]:
         canvas.drawRightString(w - 38, 18, f"{doc.page}")
         canvas.restoreState()
 
-    # Hero banner
     hero = Table(
         [[Paragraph(f"<font color='#93C5FD' size='8'>BRIEF</font><br/><font color='#FFFFFF' size='18'><b>{escape(topic)}</b></font>", styles["Normal"])]],
         colWidths=[A4[0] - 76],
@@ -570,7 +601,8 @@ def talkative_tick(
 ) -> str:
     if mode == "XLS" and info:
         if info["embedded"] == 0:
-            return "No screenshots attached - tap the paperclip in the typing bar to add UPI images."
+            reason = f" ({info['notes'][0]})" if info.get("notes") else ""
+            return f"No screenshots attached{reason} - tap the paperclip in the typing bar to add UPI images."
         unv = info["unverified"]
         tail = f" {unv} went to Unverified." if unv else " Every date matched."
         return f"Packed {info['embedded']} screenshots across {info['dates']} dates.{tail}"
