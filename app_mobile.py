@@ -16,7 +16,6 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 import streamlit as st
-import streamlit.components.v1 as components
 
 try:
     import pytesseract
@@ -247,51 +246,11 @@ def _bg_css(filename: str = BG_FILENAME) -> str:
     <style>
     .stApp {{
         background:
-            linear-gradient(180deg, rgba(6, 11, 22, 0.72) 0%, rgba(6, 11, 22, 0.88) 100%),
+            linear-gradient(180deg, rgba(9, 13, 22, 0.78) 0%, rgba(9, 13, 22, 0.90) 100%),
             url("data:image/jpeg;base64,{b64}") center / cover no-repeat scroll !important;
     }}
     </style>
     """
-
-
-def inject_mobile_composer_js():
-    components.html(
-        """
-        <script>
-        (function() {
-            const doc = window.parent ? window.parent.document : document;
-            const MIN_H = 44, MAX_H = 132;
-
-            function resize(ta) {
-                ta.style.height = MIN_H + "px";
-                const h = Math.min(MAX_H, Math.max(MIN_H, ta.scrollHeight));
-                ta.style.height = h + "px";
-                ta.style.overflowY = ta.scrollHeight > MAX_H ? "auto" : "hidden";
-            }
-
-            function bind() {
-                const form = doc.querySelector('div[data-testid="stForm"]');
-                if (!form) return;
-                const ta = form.querySelector('textarea');
-                if (ta && !ta.dataset.mBound) {
-                    ta.dataset.mBound = "1";
-                    resize(ta);
-                    ta.addEventListener("input", () => resize(ta));
-                }
-            }
-
-            window.parent.__nexoraPickFiles = function() {
-                const input = doc.querySelector('div[data-testid="stFileUploader"] input[type="file"]');
-                if (input) input.click();
-            };
-
-            bind();
-            new MutationObserver(bind).observe(doc.body, { childList: true, subtree: true });
-        })();
-        </script>
-        """,
-        height=0,
-    )
 
 
 st.set_page_config(
@@ -305,8 +264,8 @@ if "mobile_mode" not in st.session_state:
     st.session_state["mobile_mode"] = "XLS"
 if "mobile_chats" not in st.session_state:
     st.session_state["mobile_chats"] = {m: [] for m in MODES}
-if "plus_open" not in st.session_state:
-    st.session_state["plus_open"] = False
+if "attach_open" not in st.session_state:
+    st.session_state["attach_open"] = False
 if "settings_notice" not in st.session_state:
     st.session_state["settings_notice"] = False
 
@@ -320,144 +279,73 @@ st.markdown(
     <style>
     .block-container {
         max-width: 460px !important;
-        padding: 0.65rem 0.85rem 9.5rem 0.85rem !important;
+        padding: 0.7rem 0.9rem 5.5rem 0.9rem !important;
     }
     header[data-testid="stHeader"] {
         background: transparent !important;
     }
-    .nex-m-top {
+    .nex-hdr {
         display: flex;
         align-items: center;
-        justify-content: center;
-        gap: 0.5rem;
+        justify-content: space-between;
+        padding: 0.35rem 0.1rem 0.75rem 0.1rem;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+        margin-bottom: 0.65rem;
     }
-    .nex-m-title {
-        font-size: 1.05rem;
+    .nex-brand {
+        display: flex;
+        align-items: center;
+        gap: 0.55rem;
         font-weight: 700;
         letter-spacing: 0.18em;
         color: #F8FAFC;
+        font-size: 1.05rem;
     }
-    .nex-m-pill {
+    .nex-pill {
+        letter-spacing: 0.06em;
         font-size: 0.72rem;
-        padding: 0.18rem 0.55rem;
+        padding: 0.18rem 0.6rem;
         border-radius: 999px;
-        background: rgba(56, 189, 248, 0.16);
-        border: 1px solid rgba(56, 189, 248, 0.45);
-        color: #BAE6FD;
+        background: #A8C7FA;
+        color: #0B1120;
+        font-weight: 700;
     }
-    .nex-m-msg-u {
-        background: rgba(30, 58, 138, 0.55);
-        border: 1px solid rgba(147, 197, 253, 0.28);
-        border-radius: 18px;
-        padding: 0.72rem 0.9rem;
-        margin: 0.5rem 0;
+    .nex-bubble-u {
+        background: #1D4ED8;
+        color: #FFFFFF;
+        border-radius: 16px;
+        padding: 0.7rem 0.9rem;
+        margin: 0.45rem 0;
+        font-size: 0.96rem;
+    }
+    .nex-bubble-b {
+        background: #161B26;
+        border: 1px solid rgba(255, 255, 255, 0.16);
         color: #F8FAFC;
+        border-radius: 16px;
+        padding: 0.75rem 0.9rem;
+        margin: 0.45rem 0;
     }
-    .nex-m-msg-b {
-        background: rgba(15, 23, 42, 0.84);
-        border: 1px solid rgba(148, 163, 184, 0.24);
-        border-radius: 18px;
-        padding: 0.72rem 0.9rem;
-        margin: 0.5rem 0;
-        color: #F8FAFC;
-    }
-    .nex-m-tick {
-        font-size: 0.82rem;
+    .nex-tick {
+        font-size: 0.85rem;
         color: #CBD5E1;
-        margin-bottom: 0.35rem;
+        margin-bottom: 0.3rem;
     }
-    div[data-testid="stFileUploader"] {
-        position: fixed;
-        left: -9999px;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-    }
-
-    /* Keep top bar & plus menu horizontal on narrow mobile screens */
-    @media (max-width: 640px) {
-        .nex-top-wrap [data-testid="stHorizontalBlock"],
-        .nex-plus-wrap [data-testid="stHorizontalBlock"] {
-            flex-direction: row !important;
-            flex-wrap: nowrap !important;
-            align-items: center !important;
-            gap: 0.4rem !important;
-        }
-        .nex-top-wrap [data-testid="column"]:nth-child(1),
-        .nex-top-wrap [data-testid="column"]:nth-child(3) {
-            flex: 0 0 44px !important;
-            width: 44px !important;
-            min-width: 44px !important;
-        }
-        .nex-top-wrap [data-testid="column"]:nth-child(2) {
-            flex: 1 1 auto !important;
-            min-width: 0 !important;
-        }
-        .nex-plus-wrap [data-testid="column"] {
-            flex: 1 1 50% !important;
-            min-width: 0 !important;
-        }
-    }
-
-    /* Gemini-style bottom composer card */
-    div[data-testid="stForm"] {
-        position: fixed !important;
-        left: 50% !important;
-        transform: translateX(-50%) !important;
-        bottom: 0.7rem !important;
-        width: min(444px, calc(100vw - 1.1rem)) !important;
-        z-index: 999 !important;
-        border: 1px solid rgba(148, 163, 184, 0.32) !important;
-        border-radius: 26px !important;
-        padding: 0.45rem 0.6rem 0.4rem 0.6rem !important;
-        background: rgba(24, 27, 34, 0.96) !important;
-        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
-    }
-    div[data-testid="stForm"] [data-testid="InputInstructions"] {
-        display: none !important;
-    }
-    div[data-testid="stForm"] [data-testid="stVerticalBlock"] {
-        gap: 0.25rem !important;
-    }
-    div[data-testid="stForm"] textarea {
-        resize: none !important;
-        border: none !important;
-        background: transparent !important;
-        box-shadow: none !important;
+    /* High-contrast buttons & chat input */
+    .stButton > button, .stDownloadButton > button {
+        background: #1E2433 !important;
         color: #F8FAFC !important;
-        font-size: 1rem !important;
-        padding: 0.25rem 0.35rem !important;
+        border: 1px solid rgba(255, 255, 255, 0.22) !important;
+        border-radius: 12px !important;
+        font-weight: 600 !important;
     }
-    div[data-testid="stForm"] [data-testid="stHorizontalBlock"] {
-        flex-direction: row !important;
-        flex-wrap: nowrap !important;
-        align-items: center !important;
-        justify-content: space-between !important;
+    div[data-testid="stChatInput"] {
+        background: #181C26 !important;
+        border: 1px solid rgba(255, 255, 255, 0.24) !important;
+        border-radius: 24px !important;
     }
-    div[data-testid="stForm"] [data-testid="column"]:nth-child(1) {
-        flex: 0 0 42px !important;
-        width: 42px !important;
-        min-width: 42px !important;
-    }
-    div[data-testid="stForm"] [data-testid="column"]:nth-child(2) {
-        flex: 0 0 44px !important;
-        width: 44px !important;
-        min-width: 44px !important;
-        margin-left: auto !important;
-    }
-    div[data-testid="stForm"] button {
-        border-radius: 999px !important;
-        height: 40px !important;
-        width: 40px !important;
-        padding: 0 !important;
-        font-size: 1.2rem !important;
-        line-height: 1 !important;
-    }
-    div[data-testid="stForm"] [data-testid="column"]:nth-child(2) button {
-        background: #A8C7FA !important;
-        color: #0B1120 !important;
-        border: none !important;
-        font-weight: 700 !important;
+    div[data-testid="stChatInput"] textarea {
+        color: #F8FAFC !important;
     }
     </style>
     """,
@@ -469,42 +357,41 @@ with st.sidebar:
     choice = st.radio("Chat thread", MODES, index=MODES.index(mode))
     if choice != mode:
         st.session_state["mobile_mode"] = choice
-        st.session_state["plus_open"] = False
         st.rerun()
-
     st.divider()
+    if st.button("Clear current chat", use_container_width=True):
+        st.session_state["mobile_chats"][mode] = []
+        st.rerun()
     if st.button("Settings", use_container_width=True):
         st.session_state["settings_notice"] = not st.session_state["settings_notice"]
     if st.session_state["settings_notice"]:
-        st.caption("Settings placeholder — no actions wired yet.")
+        st.caption("Settings placeholder — nothing wired yet.")
 
-st.markdown('<div class="nex-top-wrap">', unsafe_allow_html=True)
-c_menu, c_title, c_set = st.columns([1.2, 7.6, 1.2], vertical_alignment="center")
-with c_menu:
-    if st.button("☰", key="m_sidebar_btn", help="Switch chat"):
-        st.info("Tap the top-left sidebar arrow to switch XLS, DOC, or PDF.")
-with c_title:
-    st.markdown(
-        f'<div class="nex-m-top"><span class="nex-m-title">NEXORA</span><span class="nex-m-pill">{mode}</span></div>',
-        unsafe_allow_html=True,
-    )
-with c_set:
-    if st.button("⚙", key="m_settings_btn", help="Settings"):
-        st.session_state["settings_notice"] = not st.session_state["settings_notice"]
-st.markdown("</div>", unsafe_allow_html=True)
+# Single-row header (no Streamlit columns wrapping)
+st.markdown(
+    f'<div class="nex-hdr">'
+    f'<div class="nex-brand"><span>NEXORA</span><span class="nex-pill">{mode}</span></div>'
+    f'<span style="color:#CBD5E1;font-size:0.8rem;">Sidebar ☰</span>'
+    f'</div>',
+    unsafe_allow_html=True,
+)
 
 if st.session_state["settings_notice"]:
-    st.caption("Settings placeholder — nothing wired here yet.")
+    st.info("Settings placeholder — nothing wired yet.")
 
 if not messages:
-    st.caption(f"{mode} chat ready. Tap + to attach files or clear.")
+    st.markdown(
+        f'<div class="nex-bubble-b"><div class="nex-tick">{escape(mode)} mode ready</div>'
+        f'Attach files below if needed, then type your prompt in the bottom bar.</div>',
+        unsafe_allow_html=True,
+    )
 else:
     for i, m in enumerate(messages):
         if m["role"] == "user":
-            st.markdown(f'<div class="nex-m-msg-u">{escape(m["text"])}</div>', unsafe_allow_html=True)
+            st.markdown(f'<div class="nex-bubble-u">{escape(m["text"])}</div>', unsafe_allow_html=True)
         else:
             st.markdown(
-                f'<div class="nex-m-msg-b"><div class="nex-m-tick">{escape(m["tick"])}</div>'
+                f'<div class="nex-bubble-b"><div class="nex-tick">{escape(m["tick"])}</div>'
                 f'<strong>{escape(m["filename"])}</strong></div>',
                 unsafe_allow_html=True,
             )
@@ -518,60 +405,30 @@ else:
                     use_container_width=True,
                 )
 
-uploaded_files = st.file_uploader(
-    "Attach files",
-    type=["png", "jpg", "jpeg", "webp", "pdf", "zip", "csv", "txt", "md"],
-    accept_multiple_files=True,
-    label_visibility="collapsed",
-)
-
-inject_mobile_composer_js()
-
-if st.session_state["plus_open"]:
-    st.markdown('<div class="nex-plus-wrap">', unsafe_allow_html=True)
-    m1, m2 = st.columns(2)
-    with m1:
-        components.html(
-            """
-            <button onclick="window.parent.__nexoraPickFiles && window.parent.__nexoraPickFiles()"
-                style="width:100%;padding:9px 10px;border-radius:14px;border:1px solid rgba(148,163,184,0.35);
-                       background:#181b22;color:#f8fafc;font-size:13px;cursor:pointer;">
-                Attach files
-            </button>
-            """,
-            height=44,
-        )
-    with m2:
-        if st.button("Clear chat", key="m_clear_chat", use_container_width=True):
-            st.session_state["mobile_chats"][mode] = []
-            st.session_state["plus_open"] = False
-            st.rerun()
-    st.markdown("</div>", unsafe_allow_html=True)
-
-with st.form("mobile_composer", clear_on_submit=True):
-    prompt = st.text_area(
-        "Prompt",
-        placeholder=f"Ask NEXORA ({mode})...",
-        height=44,
-        label_visibility="collapsed",
-    )
-    col_plus, col_send = st.columns(2, vertical_alignment="center")
-    with col_plus:
-        plus_clicked = st.form_submit_button("+")
-    with col_send:
-        send_clicked = st.form_submit_button("↑")
-
-if plus_clicked and not (prompt or "").strip():
-    st.session_state["plus_open"] = not st.session_state["plus_open"]
+# Compact attach toggle (keeps the screen clean until tapped)
+if st.button("+ Attach files" if not st.session_state["attach_open"] else "Hide attachments", use_container_width=True):
+    st.session_state["attach_open"] = not st.session_state["attach_open"]
     st.rerun()
 
-if send_clicked:
-    text = (prompt or "").strip() or f"{mode} request"
-    files_count = len(uploaded_files or [])
+uploaded_files = None
+if st.session_state["attach_open"]:
+    uploaded_files = st.file_uploader(
+        "Attach files",
+        type=["png", "jpg", "jpeg", "webp", "pdf", "zip", "csv", "txt", "md"],
+        accept_multiple_files=True,
+        key=f"uploader_{mode}",
+    )
+
+prompt = st.chat_input(f"Ask NEXORA ({mode})...")
+
+if prompt is not None:
+    text = prompt.strip() or f"{mode} request"
+    files = uploaded_files or []
+    files_count = len(files)
     st.session_state["mobile_chats"][mode].append({"role": "user", "text": text})
 
     if mode == "XLS":
-        xlsx_bytes, info = build_upi_xlsx(uploaded_files)
+        xlsx_bytes, info = build_upi_xlsx(files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
             "tick": talkative_tick("XLS", text, files_count, info),
@@ -580,7 +437,7 @@ if send_clicked:
             "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         })
     elif mode == "DOC":
-        doc_bytes = build_doc_bytes(text, uploaded_files)
+        doc_bytes = build_doc_bytes(text, files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
             "tick": talkative_tick("DOC", text, files_count),
@@ -589,7 +446,7 @@ if send_clicked:
             "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         })
     else:
-        pdf_bytes = build_pdf_bytes(text, uploaded_files)
+        pdf_bytes = build_pdf_bytes(text, files)
         st.session_state["mobile_chats"][mode].append({
             "role": "assistant",
             "tick": talkative_tick("PDF", text, files_count),
@@ -598,5 +455,4 @@ if send_clicked:
             "mime": "application/pdf",
         })
 
-    st.session_state["plus_open"] = False
     st.rerun()
