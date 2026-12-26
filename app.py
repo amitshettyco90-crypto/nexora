@@ -16,19 +16,13 @@ import requests
 import streamlit as st
 import trafilatura
 from docx import Document
-from docx.shared import Inches, Pt, RGBColor
+from docx.shared import Inches, RGBColor
 from PIL import Image, ImageOps
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
-from reportlab.platypus import (
-    HRFlowable,
-    Image as RLImage,
-    Paragraph,
-    SimpleDocTemplate,
-    Spacer,
-)
+from reportlab.platypus import HRFlowable, Image as RLImage, Paragraph, SimpleDocTemplate, Spacer
 
 try:
     import pytesseract
@@ -41,10 +35,10 @@ except Exception:
     pdfium = None
 
 MAX_BYTES = 3 * 1024 * 1024
-MAX_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
 TIMEOUT_SEC = 10
 DEFAULT_FULL_WORDS = 1800
-HEADERS = {"User-Agent": "Nexora/0.9 (https://github.com/amitshettyco90-crypto/nexora)"}
+HEADERS = {"User-Agent": "Nexora/1.0 (https://github.com/amitshettyco90-crypto/nexora)"}
 
 DOC_THEME = {
     "primary": "1E3A8A",
@@ -239,37 +233,6 @@ def extract_page(url: str) -> dict:
         return {"ok": False}
 
 
-def unpack_uploads(uploaded_files):
-    images, csvs, notes = [], [], []
-    if not uploaded_files:
-        return images, csvs, notes
-
-    def handle_one(name: str, data: bytes):
-        low = name.lower()
-        if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
-            images.append((name, data))
-        elif low.endswith(".csv"):
-            csvs.append((name, data))
-        elif low.endswith((".txt", ".md")):
-            txt = clean_text(data.decode("utf-8", errors="replace"))
-            if txt:
-                notes.append(f"{name}: {txt}")
-
-    for f in uploaded_files:
-        data = f.getvalue()
-        if f.name.lower().endswith(".zip"):
-            try:
-                with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                    for info in zf.infolist():
-                        if not info.is_dir() and info.file_size <= MAX_IMAGE_BYTES:
-                            handle_one(info.filename.split("/")[-1], zf.read(info.filename))
-            except Exception:
-                notes.append(f"Could not read zip: {f.name}")
-        else:
-            handle_one(f.name, data)
-    return images, csvs, notes
-
-
 def _normalize_date(year: int, month: int, day: int) -> datetime | None:
     if year < 100:
         year += 2000
@@ -280,16 +243,8 @@ def _normalize_date(year: int, month: int, day: int) -> datetime | None:
         return None
 
 
-def extract_upi_date(img: Image.Image) -> datetime | None:
-    if pytesseract is None:
-        return None
-    gray = ImageOps.grayscale(img)
-    w, h = gray.size
-    if max(w, h) < 1100:
-        gray = gray.resize((int(w * 1.5), int(h * 1.5)), Image.Resampling.LANCZOS)
-    try:
-        text = pytesseract.image_to_string(gray, config="--psm 6")
-    except Exception:
+def _parse_date_from_string(text: str) -> datetime | None:
+    if not text:
         return None
     for m in re.finditer(r"\b(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(20\d{2})\b", text):
         month = MONTHS.get(m.group(2).lower())
@@ -297,6 +252,10 @@ def extract_upi_date(img: Image.Image) -> datetime | None:
             dt = _normalize_date(int(m.group(3)), month, int(m.group(1)))
             if dt:
                 return dt
+    for m in re.finditer(r"\b(20\d{2})[-_](\d{1,2})[-_](\d{1,2})\b", text):
+        dt = _normalize_date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        if dt:
+            return dt
     for m in re.finditer(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", text):
         d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
         dt = _normalize_date(y, mo, d) or _normalize_date(y, d, mo)
@@ -305,46 +264,130 @@ def extract_upi_date(img: Image.Image) -> datetime | None:
     return None
 
 
-def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple[bytes, dict]:
-    items = []
+def extract_upi_date(img: Image.Image, fallback_name: str = "") -> tuple[datetime | None, str]:
+    if pytesseract is not None:
+        gray = ImageOps.grayscale(img)
+        w, h = gray.size
+        if max(w, h) < 1200:
+            gray = gray.resize((int(w * 1.5), int(h * 1.5)), Image.Resampling.LANCZOS)
+        try:
+            text = pytesseract.image_to_string(gray, config="--psm 6")
+            dt = _parse_date_from_string(text)
+            if dt:
+                return dt, "OCR"
+        except Exception:
+            pass
+    dt_name = _parse_date_from_string(fallback_name)
+    if dt_name:
+        return dt_name, "Filename"
+    return None, "Unverified"
+
+
+def _render_pdf_pages(data: bytes, name: str, scale: float = 1.6) -> tuple[list[tuple[str, Image.Image, str]], list[str]]:
+    out, errs = [], []
+    if pdfium is None:
+        return out, [f"{name}: pypdfium2 not installed"]
+    try:
+        doc_pdf = pdfium.PdfDocument(data)
+        for i in range(len(doc_pdf)):
+            pil = doc_pdf[i].render(scale=scale).to_pil().convert("RGB")
+            out.append((f"{name} [page {i + 1}]", pil, "PDF Page"))
+    except Exception as e:
+        errs.append(f"{name}: PDF render error ({e})")
+    return out, errs
+
+
+def analyze_and_extract_media(uploaded_files) -> tuple[list[tuple[str, Image.Image, str]], list[dict], list[str]]:
+    """Analyze uploads (PDF, ZIP, nested ZIP/PDF, images), extract all images, and return manifest."""
+    extracted = []
+    manifest = []
+    errors = []
+
+    def inspect_blob(label: str, raw: bytes, source_kind: str):
+        low = label.lower()
+        if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
+            try:
+                im = Image.open(io.BytesIO(raw))
+                im.load()
+                rgb = im.convert("RGB")
+                extracted.append((label, rgb, source_kind))
+                manifest.append({"source": label, "type": source_kind, "status": "Extracted", "size": f"{rgb.width}x{rgb.height}"})
+            except Exception as e:
+                errors.append(f"{label}: image read failed ({e})")
+                manifest.append({"source": label, "type": source_kind, "status": "Failed", "size": "-"})
+        elif low.endswith(".pdf"):
+            pages, p_errs = _render_pdf_pages(raw, label)
+            errors.extend(p_errs)
+            if pages:
+                for p_label, rgb, p_kind in pages:
+                    extracted.append((p_label, rgb, p_kind))
+                    manifest.append({"source": p_label, "type": p_kind, "status": "Extracted", "size": f"{rgb.width}x{rgb.height}"})
+            else:
+                manifest.append({"source": label, "type": "PDF", "status": "Failed", "size": "-"})
+        elif low.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    infos = sorted(zf.infolist(), key=lambda x: x.filename.lower())
+                    for info in infos:
+                        if info.is_dir():
+                            continue
+                        if info.file_size > MAX_IMAGE_BYTES:
+                            errors.append(f"{info.filename}: skipped (too large)")
+                            continue
+                        inner = info.filename.split("/")[-1]
+                        inspect_blob(f"{label}/{inner}", zf.read(info.filename), "ZIP Entry")
+            except Exception as e:
+                errors.append(f"{label}: zip open failed ({e})")
+
     for f in uploaded_files or []:
         name = getattr(f, "name", "upload")
         data = f.getvalue()
         low = name.lower()
-        if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
-            try:
-                im = Image.open(io.BytesIO(data))
-                im.load()
-                items.append((name, im.convert("RGB")))
-            except Exception:
-                pass
-        elif low.endswith(".zip"):
-            try:
-                with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                    for info in sorted(zf.infolist(), key=lambda x: x.filename.lower()):
-                        if info.is_dir() or info.file_size > MAX_IMAGE_BYTES:
-                            continue
-                        inner = info.filename.split("/")[-1]
-                        if inner.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
-                            try:
-                                im = Image.open(io.BytesIO(zf.read(info.filename)))
-                                im.load()
-                                items.append((inner, im.convert("RGB")))
-                            except Exception:
-                                pass
-            except Exception:
-                pass
-        elif low.endswith(".pdf") and pdfium is not None:
-            try:
-                doc_pdf = pdfium.PdfDocument(data)
-                for i in range(len(doc_pdf)):
-                    items.append((f"{name}_p{i+1}.png", doc_pdf[i].render(scale=1.4).to_pil().convert("RGB")))
-            except Exception:
-                pass
+        if low.endswith((".png", ".jpg", ".jpeg", ".webp", ".pdf", ".zip")):
+            inspect_blob(name, data, "Upload")
+
+    return extracted, manifest, errors
+
+
+def unpack_uploads(uploaded_files):
+    images, csvs, notes = [], [], []
+    if not uploaded_files:
+        return images, csvs, notes
+
+    extracted, _, errs = analyze_and_extract_media(uploaded_files)
+    for label, rgb, _ in extracted:
+        b = io.BytesIO()
+        rgb.save(b, format="PNG")
+        images.append((label, b.getvalue()))
+    notes.extend(errs)
+
+    for f in uploaded_files:
+        name = getattr(f, "name", "upload")
+        data = f.getvalue()
+        low = name.lower()
+        if low.endswith(".csv"):
+            csvs.append((name, data))
+        elif low.endswith((".txt", ".md")):
+            txt = clean_text(data.decode("utf-8", errors="replace"))
+            if txt:
+                notes.append(f"{name}: {txt}")
+    return images, csvs, notes
+
+
+def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple[bytes, dict]:
+    items, manifest, errors = analyze_and_extract_media(uploaded_files)
 
     grouped = defaultdict(list)
-    for name, img in items:
-        grouped[extract_upi_date(img)].append((name, img))
+    rows_meta = []
+    for label, img, kind in items:
+        dt, method = extract_upi_date(img, fallback_name=label)
+        grouped[dt].append((label, img, method))
+        rows_meta.append({
+            "source": label,
+            "kind": kind,
+            "date": dt.strftime("%d/%m/%Y") if dt else "Unverified",
+            "method": method,
+        })
 
     dated_keys = sorted([k for k in grouped if k is not None])
     ordered_keys = dated_keys + ([None] if grouped.get(None) else [])
@@ -360,7 +403,7 @@ def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple
     thin = Side(style="thin", color="CBD5E1")
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
 
-    ws.cell(row=1, column=1, value="").fill = hdr_fill
+    ws.cell(row=1, column=1, value="#").fill = hdr_fill
     ws.cell(row=1, column=1).border = border
     b_hdr = ws.cell(row=1, column=2, value="Date")
     b_hdr.fill, b_hdr.font, b_hdr.border = hdr_fill, hdr_font, border
@@ -378,6 +421,7 @@ def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple
         ws.column_dimensions[openpyxl.utils.get_column_letter(col)].width = col_w
 
     row_h = round(max_h * 0.78) + 18
+    embedded = 0
     for r_off, key in enumerate(ordered_keys):
         row_num = r_off + 2
         ws.row_dimensions[row_num].height = row_h
@@ -386,7 +430,7 @@ def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple
         d_c = ws.cell(row=row_num, column=2, value=label)
         d_c.font, d_c.border = Font(name="Calibri", size=11, bold=True), border
         d_c.alignment = Alignment(horizontal="center", vertical="center")
-        for s_idx, (_, pil_img) in enumerate(grouped[key]):
+        for s_idx, (_, pil_img, _) in enumerate(grouped[key]):
             col = 3 + s_idx
             ws.cell(row=row_num, column=col).border = border
             thumb = pil_img.copy()
@@ -396,15 +440,29 @@ def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple
             xl_img = XLImage(io.BytesIO(buf.getvalue()))
             xl_img.width, xl_img.height = thumb.width, thumb.height
             ws.add_image(xl_img, f"{openpyxl.utils.get_column_letter(col)}{row_num}")
+            embedded += 1
 
     ws.freeze_panes = "C2"
+
+    # Manifest tab so the user can audit every extracted page/file & date source
+    wm = wb.create_sheet("Extraction Log")
+    wm.append(["Source", "Type", "Assigned Date", "Detection Method"])
+    for m in rows_meta:
+        wm.append([safe_excel(m["source"]), m["kind"], m["date"], m["method"]])
+    for err in errors:
+        wm.append([safe_excel(err), "Warning", "Unverified", "Error"])
+
     out = io.BytesIO()
     wb.save(out)
     return out.getvalue(), {
         "total_images": len(items),
+        "embedded_images": embedded,
         "dates_found": len(dated_keys),
         "unverified": len(grouped.get(None, [])),
         "ocr_available": pytesseract is not None,
+        "pdf_available": pdfium is not None,
+        "errors": errors,
+        "manifest_count": len(manifest),
     }
 
 
@@ -425,7 +483,7 @@ def build_pdf(title, sources, sections, images, notes) -> bytes:
     for n in notes:
         story.append(Paragraph("Notes", s_h1))
         story.append(Paragraph(escape(n), s_body))
-    for name, data in images:
+    for _, data in images:
         try:
             img = RLImage(io.BytesIO(data))
             img.drawWidth = 5.4 * inch
@@ -451,7 +509,7 @@ def build_docx(title, sources, sections, images, notes) -> bytes:
     for n in notes:
         doc.add_heading("Notes", level=1)
         doc.add_paragraph(n)
-    for name, data in images:
+    for _, data in images:
         try:
             doc.add_picture(io.BytesIO(data), width=Inches(5.5))
         except Exception:
@@ -516,7 +574,6 @@ st.markdown(
     ".stApp { " + bg_css + " background-size: cover; background-position: center; background-attachment: fixed; }"
     "header[data-testid='stHeader'] { background: rgba(2,6,18,0.45) !important; backdrop-filter: blur(8px); }"
     ".block-container { max-width: 980px !important; margin: 0 auto !important; padding: 3.2rem 1.25rem 3rem 1.25rem !important; }"
-    ".nex-topbar { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 1.4rem; flex-wrap: wrap; }"
     ".nex-hero { text-align: center; padding: 0.5rem 0 1.4rem 0; }"
     ".nex-mark { font-size: 2.7rem; font-weight: 800; color: #93C5FD; text-shadow: 0 0 24px rgba(59,130,246,0.75); line-height: 1; }"
     ".nex-title { font-size: 2.4rem; letter-spacing: 0.34em; font-weight: 600; margin-top: 0.35rem; color: #FFFFFF; }"
@@ -530,7 +587,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Clean top control bar (never overlapping browser chrome)
 t1, t2, t3 = st.columns([5, 3, 2], vertical_alignment="center")
 with t1:
     st.markdown("**✦ NEXORA**  `Unlimited • Auth paused`")
@@ -545,7 +601,6 @@ with t3:
     if st.button("📎 Attach", key="top_attach_btn", use_container_width=True):
         st.session_state["show_uploader"] = not st.session_state["show_uploader"]
 
-# Single clean hero header (no baked-in mockup text collision)
 st.markdown(
     '<div class="nex-hero">'
     '<div class="nex-mark">N</div>'
@@ -555,7 +610,6 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-# Single prompt input
 with st.form("nexora_prompt_form", clear_on_submit=True):
     fc1, fc2 = st.columns([8.5, 1.5], vertical_alignment="center")
     with fc1:
@@ -563,7 +617,6 @@ with st.form("nexora_prompt_form", clear_on_submit=True):
     with fc2:
         submitted = st.form_submit_button("→", use_container_width=True)
 
-# 5 action cards
 cards = [
     ("Process Documents", "📄", "PDF"),
     ("Analyse Data", "📊", "DOC"),
@@ -591,12 +644,12 @@ uploaded = []
 upi_mode = False
 if st.session_state["show_uploader"]:
     uploaded = st.file_uploader(
-        "Upload files (images, ZIP, PDF, CSV, TXT, MD)",
+        "Upload files (PDF, ZIP, images, CSV, TXT, MD)",
         type=["png", "jpg", "jpeg", "webp", "zip", "pdf", "csv", "txt", "md"],
         accept_multiple_files=True,
     )
     if st.session_state["format_choice"] == "XLS" and uploaded:
-        upi_mode = st.checkbox("Group UPI screenshots by date (Date | Screenshot 1..N)", value=True)
+        upi_mode = st.checkbox("Analyze, extract & embed images into Excel (Date | Screenshot 1..N)", value=True)
 
 section = st.session_state["format_choice"]
 
@@ -604,11 +657,21 @@ if submitted:
     prompt_clean = (prompt or "").strip() or "Uploaded Files Report"
     st.session_state["chats"][section].append({"role": "user", "text": prompt_clean})
 
-    if section == "XLS" and uploaded and (upi_mode or any(f.name.lower().endswith(".zip") for f in uploaded)):
+    has_media = any(
+        f.name.lower().endswith((".pdf", ".zip", ".png", ".jpg", ".jpeg", ".webp"))
+        for f in (uploaded or [])
+    )
+    if section == "XLS" and uploaded and (upi_mode or has_media):
         fbytes, info = build_upi_excel(uploaded)
+        warn_txt = f" Warnings: {'; '.join(info['errors'])}" if info["errors"] else ""
         st.session_state["chats"][section].append({
             "role": "assistant",
-            "summary": f"upi_transactions.xlsx ({info['total_images']} images, {info['dates_found']} dates, {info['unverified']} unverified).",
+            "summary": (
+                f"upi_transactions.xlsx ({info['embedded_images']}/{info['total_images']} images embedded, "
+                f"{info['dates_found']} dates, {info['unverified']} unverified, "
+                f"PDF={'yes' if info['pdf_available'] else 'no'}, OCR={'yes' if info['ocr_available'] else 'no'})."
+                f"{warn_txt}"
+            ),
             "filename": "upi_transactions.xlsx",
             "file_bytes": fbytes,
             "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
