@@ -170,7 +170,7 @@ def build_upi_xlsx(files, max_w: int = 180, max_h: int = 320):
         dc = ws.cell(r, 2, key.strftime("%d/%m/%Y") if key else "Unverified")
         dc.font, dc.border = Font(name="Calibri", size=11, bold=True), border
         dc.alignment = Alignment(horizontal="center", vertical="center")
-        for s_i, (_, pil_img) in enumerate(grouped[key]):
+        for s_i, (_, pil_img, _) in enumerate(grouped[key]):
             col = 3 + s_i
             ws.cell(r, col).border = border
             thumb = pil_img.copy()
@@ -208,7 +208,9 @@ def build_doc_bytes(prompt: str, files) -> bytes:
 def build_pdf_bytes(prompt: str, files) -> bytes:
     _, notes = _extract_images_and_notes(files)
     buf = io.BytesIO()
-    pdf = SimpleDocTemplate(buf, pagesize=A4, leftMargin=44, rightMargin=44, topMargin=44, bottomMargin=44)
+    pdf = SimpleDocTemplate(
+        buf, pagesize=A4, leftMargin=44, rightMargin=44, topMargin=44, bottomMargin=44
+    )
     styles = getSampleStyleSheet()
     story = [
         Paragraph("NEXORA Mobile Brief", styles["Title"]),
@@ -224,4 +226,281 @@ def build_pdf_bytes(prompt: str, files) -> bytes:
 
 
 def talkative_tick(mode: str, prompt: str, files_count: int, info: dict | None = None) -> str:
-    if mode == "X
+    if mode == "XLS" and info:
+        unv = info["unverified"]
+        tail = f" {unv} went to Unverified." if unv else " Every date matched."
+        return f"Done — packed {info['embedded']} screenshots across {info['dates']} dates.{tail}"
+    if mode == "PDF":
+        return f"Built PDF brief for “{prompt[:48]}” ({files_count} attachment{'s' if files_count != 1 else ''})."
+    return f"Built DOC draft for “{prompt[:48]}” ({files_count} attachment{'s' if files_count != 1 else ''})."
+
+
+def inject_mobile_composer_js():
+    components.html(
+        """
+        <script>
+        (function() {
+            const doc = window.parent ? window.parent.document : document;
+            const MIN_H = 42, MAX_H = 140;
+
+            function resize(ta) {
+                ta.style.height = MIN_H + "px";
+                const h = Math.min(MAX_H, Math.max(MIN_H, ta.scrollHeight));
+                ta.style.height = h + "px";
+                ta.style.overflowY = ta.scrollHeight > MAX_H ? "auto" : "hidden";
+            }
+
+            function bind() {
+                const forms = doc.querySelectorAll('div[data-testid="stForm"]');
+                const form = forms[forms.length - 1];
+                if (!form) return;
+                const ta = form.querySelector('textarea');
+                if (ta && !ta.dataset.mBound) {
+                    ta.dataset.mBound = "1";
+                    resize(ta);
+                    ta.addEventListener("input", () => resize(ta));
+                }
+            }
+
+            window.parent.__nexoraPickFiles = function() {
+                const input = doc.querySelector('div[data-testid="stFileUploader"] input[type="file"]');
+                if (input) input.click();
+            };
+
+            bind();
+            new MutationObserver(bind).observe(doc.body, { childList: true, subtree: true });
+        })();
+        </script>
+        """,
+        height=0,
+    )
+
+
+st.set_page_config(
+    page_title="NEXORA",
+    page_icon="✦",
+    layout="centered",
+    initial_sidebar_state="collapsed",
+)
+
+if "mobile_mode" not in st.session_state:
+    st.session_state["mobile_mode"] = "XLS"
+if "mobile_chats" not in st.session_state:
+    st.session_state["mobile_chats"] = {m: [] for m in MODES}
+if "plus_open" not in st.session_state:
+    st.session_state["plus_open"] = False
+if "settings_notice" not in st.session_state:
+    st.session_state["settings_notice"] = False
+
+mode = st.session_state["mobile_mode"]
+messages = st.session_state["mobile_chats"][mode]
+
+st.markdown(
+    """
+    <style>
+    .block-container {
+        max-width: 460px !important;
+        padding: 0.75rem 0.9rem 6.5rem 0.9rem !important;
+    }
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+    }
+    .nex-m-top {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.5rem;
+    }
+    .nex-m-title {
+        font-size: 1.05rem;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+    }
+    .nex-m-pill {
+        font-size: 0.74rem;
+        padding: 0.2rem 0.55rem;
+        border-radius: 999px;
+        background: rgba(56, 189, 248, 0.14);
+        border: 1px solid rgba(56, 189, 248, 0.4);
+        color: #7DD3FC;
+    }
+    .nex-m-msg-u {
+        background: rgba(30, 58, 138, 0.42);
+        border: 1px solid rgba(147, 197, 253, 0.25);
+        border-radius: 16px;
+        padding: 0.7rem 0.85rem;
+        margin: 0.45rem 0;
+    }
+    .nex-m-msg-b {
+        background: rgba(15, 23, 42, 0.78);
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        border-radius: 16px;
+        padding: 0.7rem 0.85rem;
+        margin: 0.45rem 0;
+    }
+    .nex-m-tick {
+        font-size: 0.82rem;
+        color: #CBD5E1;
+        margin-bottom: 0.35rem;
+    }
+    div[data-testid="stFileUploader"] {
+        position: fixed;
+        left: -9999px;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+    }
+    div[data-testid="stForm"] {
+        border: 1px solid rgba(148, 163, 184, 0.35) !important;
+        border-radius: 24px !important;
+        padding: 0.25rem 0.4rem !important;
+        background: rgba(10, 18, 34, 0.92) !important;
+    }
+    div[data-testid="stForm"] [data-testid="InputInstructions"] {
+        display: none !important;
+    }
+    div[data-testid="stForm"] textarea {
+        resize: none !important;
+        border: none !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        padding-top: 0.55rem !important;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+with st.sidebar:
+    st.markdown("### NEXORA")
+    choice = st.radio("Chat thread", MODES, index=MODES.index(mode))
+    if choice != mode:
+        st.session_state["mobile_mode"] = choice
+        st.session_state["plus_open"] = False
+        st.rerun()
+
+    st.divider()
+    if st.button("Settings", use_container_width=True):
+        st.session_state["settings_notice"] = not st.session_state["settings_notice"]
+    if st.session_state["settings_notice"]:
+        st.caption("Settings placeholder — no actions wired yet.")
+
+c_menu, c_title, c_set = st.columns([1.4, 7.2, 1.4], vertical_alignment="center")
+with c_menu:
+    if st.button("☰", key="m_sidebar_btn", help="Switch chat"):
+        st.info("Open the left sidebar (top-left arrow) to switch XLS, DOC, or PDF.")
+with c_title:
+    st.markdown(
+        f'<div class="nex-m-top"><span class="nex-m-title">NEXORA</span><span class="nex-m-pill">{mode}</span></div>',
+        unsafe_allow_html=True,
+    )
+with c_set:
+    if st.button("⚙", key="m_settings_btn", help="Settings"):
+        st.session_state["settings_notice"] = not st.session_state["settings_notice"]
+
+if st.session_state["settings_notice"]:
+    st.caption("Settings placeholder — nothing wired here yet.")
+
+if not messages:
+    st.caption(f"{mode} chat ready. Tap + to attach files or clear.")
+else:
+    for i, m in enumerate(messages):
+        if m["role"] == "user":
+            st.markdown(f'<div class="nex-m-msg-u">{escape(m["text"])}</div>', unsafe_allow_html=True)
+        else:
+            st.markdown(
+                f'<div class="nex-m-msg-b"><div class="nex-m-tick">{escape(m["tick"])}</div>'
+                f'<strong>{escape(m["filename"])}</strong></div>',
+                unsafe_allow_html=True,
+            )
+            if m.get("bytes"):
+                st.download_button(
+                    f"Download {m['filename']}",
+                    data=m["bytes"],
+                    file_name=m["filename"],
+                    mime=m["mime"],
+                    key=f"dl_{mode}_{i}",
+                    use_container_width=True,
+                )
+
+uploaded_files = st.file_uploader(
+    "Attach files",
+    type=["png", "jpg", "jpeg", "webp", "pdf", "zip", "csv", "txt", "md"],
+    accept_multiple_files=True,
+    label_visibility="collapsed",
+)
+
+inject_mobile_composer_js()
+
+if st.session_state["plus_open"]:
+    m1, m2 = st.columns(2)
+    with m1:
+        components.html(
+            """
+            <button onclick="window.parent.__nexoraPickFiles && window.parent.__nexoraPickFiles()"
+                style="width:100%;padding:8px 10px;border-radius:10px;border:1px solid rgba(148,163,184,0.35);
+                       background:#0f172a;color:#f8fafc;font-size:13px;cursor:pointer;">
+                Attach files
+            </button>
+            """,
+            height=42,
+        )
+    with m2:
+        if st.button("Clear chat", key="m_clear_chat", use_container_width=True):
+            st.session_state["mobile_chats"][mode] = []
+            st.session_state["plus_open"] = False
+            st.rerun()
+
+with st.form("mobile_composer", clear_on_submit=True):
+    col_plus, col_text, col_send = st.columns([1.4, 7.2, 1.4], vertical_alignment="center")
+    with col_plus:
+        plus_clicked = st.form_submit_button("+", use_container_width=True)
+    with col_text:
+        prompt = st.text_area(
+            "Prompt",
+            placeholder=f"Ask NEXORA ({mode})...",
+            height=42,
+            label_visibility="collapsed",
+        )
+    with col_send:
+        send_clicked = st.form_submit_button("➤", use_container_width=True)
+
+if plus_clicked and not (prompt or "").strip():
+    st.session_state["plus_open"] = not st.session_state["plus_open"]
+    st.rerun()
+
+if send_clicked:
+    text = (prompt or "").strip() or f"{mode} request"
+    files_count = len(uploaded_files or [])
+    st.session_state["mobile_chats"][mode].append({"role": "user", "text": text})
+
+    if mode == "XLS":
+        xlsx_bytes, info = build_upi_xlsx(uploaded_files)
+        st.session_state["mobile_chats"][mode].append({
+            "role": "assistant",
+            "tick": talkative_tick("XLS", text, files_count, info),
+            "filename": "upi_transactions.xlsx",
+            "bytes": xlsx_bytes,
+            "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        })
+    elif mode == "DOC":
+        doc_bytes = build_doc_bytes(text, uploaded_files)
+        st.session_state["mobile_chats"][mode].append({
+            "role": "assistant",
+            "tick": talkative_tick("DOC", text, files_count),
+            "filename": "nexora_brief.docx",
+            "bytes": doc_bytes,
+            "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        })
+    else:
+        pdf_bytes = build_pdf_bytes(text, uploaded_files)
+        st.session_state["mobile_chats"][mode].append({
+            "role": "assistant",
+            "tick": talkative_tick("PDF", text, files_count),
+            "filename": "nexora_brief.pdf",
+            "bytes": pdf_bytes,
+            "mime": "application/pdf",
+        })
+
+    st.session_state["plus_open"] = False
+    st.rerun()
