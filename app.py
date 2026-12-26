@@ -260,4 +260,393 @@ def unpack_uploads(uploaded_files):
         if f.name.lower().endswith(".zip"):
             try:
                 with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                    for info in z
+                    for info in zf.infolist():
+                        if not info.is_dir() and info.file_size <= MAX_IMAGE_BYTES:
+                            handle_one(info.filename.split("/")[-1], zf.read(info.filename))
+            except Exception:
+                notes.append(f"Could not read zip: {f.name}")
+        else:
+            handle_one(f.name, data)
+    return images, csvs, notes
+
+
+def _normalize_date(year: int, month: int, day: int) -> datetime | None:
+    if year < 100:
+        year += 2000
+    try:
+        dt = datetime(year, month, day)
+        return dt if 2015 <= dt.year <= 2035 else None
+    except ValueError:
+        return None
+
+
+def extract_upi_date(img: Image.Image) -> datetime | None:
+    if pytesseract is None:
+        return None
+    gray = ImageOps.grayscale(img)
+    w, h = gray.size
+    if max(w, h) < 1100:
+        gray = gray.resize((int(w * 1.5), int(h * 1.5)), Image.Resampling.LANCZOS)
+    try:
+        text = pytesseract.image_to_string(gray, config="--psm 6")
+    except Exception:
+        return None
+    for m in re.finditer(r"\b(\d{1,2})\s+([A-Za-z]{3,9}),?\s+(20\d{2})\b", text):
+        month = MONTHS.get(m.group(2).lower())
+        if month:
+            dt = _normalize_date(int(m.group(3)), month, int(m.group(1)))
+            if dt:
+                return dt
+    for m in re.finditer(r"\b(\d{1,2})[/-](\d{1,2})[/-](20\d{2})\b", text):
+        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        dt = _normalize_date(y, mo, d) or _normalize_date(y, d, mo)
+        if dt:
+            return dt
+    return None
+
+
+def build_upi_excel(uploaded_files, max_w: int = 180, max_h: int = 320) -> tuple[bytes, dict]:
+    items = []
+    for f in uploaded_files or []:
+        name = getattr(f, "name", "upload")
+        data = f.getvalue()
+        low = name.lower()
+        if low.endswith((".png", ".jpg", ".jpeg", ".webp")):
+            try:
+                im = Image.open(io.BytesIO(data))
+                im.load()
+                items.append((name, im.convert("RGB")))
+            except Exception:
+                pass
+        elif low.endswith(".zip"):
+            try:
+                with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                    for info in sorted(zf.infolist(), key=lambda x: x.filename.lower()):
+                        if info.is_dir() or info.file_size > MAX_IMAGE_BYTES:
+                            continue
+                        inner = info.filename.split("/")[-1]
+                        if inner.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                            try:
+                                im = Image.open(io.BytesIO(zf.read(info.filename)))
+                                im.load()
+                                items.append((inner, im.convert("RGB")))
+                            except Exception:
+                                pass
+            except Exception:
+                pass
+        elif low.endswith(".pdf") and pdfium is not None:
+            try:
+                doc_pdf = pdfium.PdfDocument(data)
+                for i in range(len(doc_pdf)):
+                    items.append((f"{name}_p{i+1}.png", doc_pdf[i].render(scale=1.4).to_pil().convert("RGB")))
+            except Exception:
+                pass
+
+    grouped = defaultdict(list)
+    for name, img in items:
+        grouped[extract_upi_date(img)].append((name, img))
+
+    dated_keys = sorted([k for k in grouped if k is not None])
+    ordered_keys = dated_keys + ([None] if grouped.get(None) else [])
+    max_cols = max([len(grouped[k]) for k in ordered_keys], default=1)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "UPI Transactions"
+    ws.views.sheetView[0].showGridLines = True
+
+    hdr_fill = PatternFill("solid", fgColor="D9E1F2")
+    hdr_font = Font(name="Calibri", size=11, bold=True, color="0F172A")
+    thin = Side(style="thin", color="CBD5E1")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    ws.cell(row=1, column=1, value="").fill = hdr_fill
+    ws.cell(row=1, column=1).border = border
+    b_hdr = ws.cell(row=1, column=2, value="Date")
+    b_hdr.fill, b_hdr.font, b_hdr.border = hdr_fill, hdr_font, border
+    b_hdr.alignment = Alignment(horizontal="center", vertical="center")
+    for c_idx in range(1, max_cols + 1):
+        c = ws.cell(row=1, column=2 + c_idx, value=f"Screenshot {c_idx}")
+        c.fill, c.font, c.border = hdr_fill, hdr_font, border
+        c.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    ws.column_dimensions["A"].width = 5
+    ws.column_dimensions["B"].width = 16
+    col_w = max(28, round(max_w / 6.8) + 4)
+    for col in range(3, 3 + max_cols):
+        ws.column_dimensions[openpyxl.utils.get_column_letter(col)].width = col_w
+
+    row_h = round(max_h * 0.78) + 18
+    for r_off, key in enumerate(ordered_keys):
+        row_num = r_off + 2
+        ws.row_dimensions[row_num].height = row_h
+        ws.cell(row=row_num, column=1, value=r_off + 1).border = border
+        label = key.strftime("%d/%m/%Y") if key else "Unverified"
+        d_c = ws.cell(row=row_num, column=2, value=label)
+        d_c.font, d_c.border = Font(name="Calibri", size=11, bold=True), border
+        d_c.alignment = Alignment(horizontal="center", vertical="center")
+        for s_idx, (_, pil_img) in enumerate(grouped[key]):
+            col = 3 + s_idx
+            ws.cell(row=row_num, column=col).border = border
+            thumb = pil_img.copy()
+            thumb.thumbnail((max_w, max_h), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            thumb.save(buf, format="PNG", optimize=True)
+            xl_img = XLImage(io.BytesIO(buf.getvalue()))
+            xl_img.width, xl_img.height = thumb.width, thumb.height
+            ws.add_image(xl_img, f"{openpyxl.utils.get_column_letter(col)}{row_num}")
+
+    ws.freeze_panes = "C2"
+    out = io.BytesIO()
+    wb.save(out)
+    return out.getvalue(), {
+        "total_images": len(items),
+        "dates_found": len(dated_keys),
+        "unverified": len(grouped.get(None, [])),
+        "ocr_available": pytesseract is not None,
+    }
+
+
+def build_pdf(title, sources, sections, images, notes) -> bytes:
+    buf = io.BytesIO()
+    primary = colors.HexColor(f"#{DOC_THEME['primary']}")
+    dark = colors.HexColor(f"#{DOC_THEME['dark']}")
+    pdf = SimpleDocTemplate(buf, pagesize=A4, leftMargin=52, rightMargin=52, topMargin=52, bottomMargin=56, title=title)
+    base = getSampleStyleSheet()
+    s_title = ParagraphStyle("T", parent=base["Title"], fontSize=24, textColor=dark, spaceAfter=10)
+    s_h1 = ParagraphStyle("H1", parent=base["Heading2"], fontSize=15, textColor=primary, spaceBefore=14, spaceAfter=6)
+    s_body = ParagraphStyle("B", parent=base["Normal"], fontSize=11.5, leading=17, textColor=dark, spaceAfter=8)
+    story = [Paragraph(escape(clean_text(title)), s_title), HRFlowable(width="100%", thickness=2, color=primary, spaceAfter=12)]
+    for i, sec in enumerate(sections, 1):
+        story.append(Paragraph(escape(f"{i}. {sec['heading']}"), s_h1))
+        for p in sec["paragraphs"]:
+            story.append(Paragraph(escape(p), s_body))
+    for n in notes:
+        story.append(Paragraph("Notes", s_h1))
+        story.append(Paragraph(escape(n), s_body))
+    for name, data in images:
+        try:
+            img = RLImage(io.BytesIO(data))
+            img.drawWidth = 5.4 * inch
+            img.drawHeight = min(3.8 * inch, img.drawWidth * (img.imageHeight / max(1, img.imageWidth)))
+            story.extend([img, Spacer(1, 8)])
+        except Exception:
+            pass
+    if sources:
+        story.append(Paragraph("Sources", s_h1))
+        for i, s in enumerate(sources, 1):
+            story.append(Paragraph(escape(f"[{i}] {s['title']} - {s['url']}"), s_body))
+    pdf.build(story)
+    return buf.getvalue()
+
+
+def build_docx(title, sources, sections, images, notes) -> bytes:
+    doc = Document()
+    doc.add_heading(title, level=0)
+    for i, sec in enumerate(sections, 1):
+        doc.add_heading(f"{i}. {sec['heading']}", level=1)
+        for p in sec["paragraphs"]:
+            doc.add_paragraph(p)
+    for n in notes:
+        doc.add_heading("Notes", level=1)
+        doc.add_paragraph(n)
+    for name, data in images:
+        try:
+            doc.add_picture(io.BytesIO(data), width=Inches(5.5))
+        except Exception:
+            pass
+    if sources:
+        doc.add_heading("Sources", level=1)
+        for i, s in enumerate(sources, 1):
+            doc.add_paragraph(f"[{i}] {s['title']} - {s['url']}")
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+def build_xlsx(title, sections, csvs, notes) -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Summary"
+    hdr_fill = PatternFill("solid", fgColor=DOC_THEME["primary"])
+    hdr_font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+    for col, h in enumerate(["#", "Section", "Words"], 1):
+        c = ws.cell(row=1, column=col, value=h)
+        c.fill, c.font = hdr_fill, hdr_font
+    for idx, sec in enumerate(sections, 1):
+        wc = sum(len(p.split()) for p in sec["paragraphs"])
+        ws.cell(row=idx + 1, column=1, value=idx)
+        ws.cell(row=idx + 1, column=2, value=safe_excel(sec["heading"]))
+        ws.cell(row=idx + 1, column=3, value=wc)
+    for idx, (fname, data) in enumerate(csvs, 1):
+        safe_sheet_name = re.sub(r'[\\/*?:\[\]]', "_", fname)[:28] or f"CSV_{idx}"
+        wsc = wb.create_sheet(safe_sheet_name)
+        for r_i, row in enumerate(csv.reader(io.StringIO(data.decode("utf-8", errors="replace"))), 1):
+            for c_i, val in enumerate(row, 1):
+                wsc.cell(row=r_i, column=c_i, value=safe_excel(val))
+    for n in notes:
+        ws.append(["Note", safe_excel(n), 0])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+st.set_page_config(page_title="NEXORA", page_icon="✦", layout="wide")
+
+if "chats" not in st.session_state:
+    st.session_state["chats"] = {"PDF": [], "DOC": [], "XLS": []}
+if "format_choice" not in st.session_state:
+    st.session_state["format_choice"] = "PDF"
+if "active_tool" not in st.session_state:
+    st.session_state["active_tool"] = "Process Documents"
+if "show_uploader" not in st.session_state:
+    st.session_state["show_uploader"] = False
+
+hero_uri = load_image_uri()
+bg_css = (
+    f'background-image: linear-gradient(180deg, rgba(2,6,18,0.62) 0%, rgba(4,12,30,0.88) 100%), url("{hero_uri}");'
+    if hero_uri
+    else "background: radial-gradient(circle at 50% 25%, #0f295c 0%, #030712 72%);"
+)
+
+st.markdown(
+    "<style>"
+    "html, body, .stApp { writing-mode: horizontal-tb !important; transform: none !important; color: #F8FAFC; }"
+    ".stApp { " + bg_css + " background-size: cover; background-position: center; background-attachment: fixed; }"
+    ".block-container { max-width: 980px !important; margin: 0 auto !important; padding-top: 1.5rem !important; }"
+    ".nex-hero { text-align: center; padding: 1.2rem 0 1.4rem 0; }"
+    ".nex-mark { font-size: 3.1rem; font-weight: 800; color: #93C5FD; text-shadow: 0 0 28px rgba(59,130,246,0.9); line-height: 1; }"
+    ".nex-title { font-size: 2.6rem; letter-spacing: 0.36em; font-weight: 600; margin-top: 0.35rem; color: #FFFFFF; }"
+    ".nex-sub { color: #CBD5E1; letter-spacing: 0.22em; font-size: 0.9rem; margin-top: 0.35rem; }"
+    ".nex-pillbar { display: flex; justify-content: center; gap: 1.4rem; margin-top: 1.5rem; font-size: 0.78rem; letter-spacing: 0.24em; color: #93C5FD; flex-wrap: wrap; }"
+    "div[data-testid='stForm'] { background: rgba(10, 22, 48, 0.72); border: 1px solid rgba(125,211,252,0.55); border-radius: 999px; padding: 0.45rem 1rem; box-shadow: 0 0 26px rgba(59,130,246,0.38); }"
+    "@media (max-width: 768px) { .nex-title { font-size: 1.9rem; letter-spacing: 0.22em; } div[data-testid='stForm'] { border-radius: 22px; } }"
+    "</style>",
+    unsafe_allow_html=True,
+)
+
+t1, t2, t3 = st.columns([5, 3, 2], vertical_alignment="center")
+with t1:
+    st.markdown("**✦ NEXORA**  `Unlimited • Auth paused`")
+with t2:
+    st.session_state["format_choice"] = st.selectbox(
+        "Export format",
+        ["PDF", "DOC", "XLS"],
+        index=["PDF", "DOC", "XLS"].index(st.session_state["format_choice"]),
+        label_visibility="collapsed",
+    )
+with t3:
+    if st.button("📎 Attach", use_container_width=True):
+        st.session_state["show_uploader"] = not st.session_state["show_uploader"]
+
+st.markdown(
+    '<div class="nex-hero">'
+    '<div class="nex-mark">N</div>'
+    '<div class="nex-title">NEXORA</div>'
+    '<div class="nex-sub">Less effort. Better work.</div>'
+    '</div>',
+    unsafe_allow_html=True,
+)
+
+with st.form("nexora_prompt_form", clear_on_submit=True):
+    fc1, fc2 = st.columns([8.5, 1.5], vertical_alignment="center")
+    with fc1:
+        prompt = st.text_input("Prompt", placeholder="✦  What would you like to do today?", label_visibility="collapsed")
+    with fc2:
+        submitted = st.form_submit_button("→", use_container_width=True)
+
+cards = [
+    ("Process Documents", "📄", "PDF"),
+    ("Analyse Data", "📊", "DOC"),
+    ("Calculate & Organise", "🧮", "XLS"),
+    ("Export Files", "📥", st.session_state["format_choice"]),
+    ("More Tools", "⚙️", st.session_state["format_choice"]),
+]
+cols = st.columns(5)
+for col, (label, icon, target_fmt) in zip(cols, cards):
+    with col:
+        if st.button(f"{icon}\n{label}", key=f"card_{label}", use_container_width=True):
+            st.session_state["active_tool"] = label
+            st.session_state["format_choice"] = target_fmt
+            if label in ("Analyse Data", "Calculate & Organise"):
+                st.session_state["show_uploader"] = True
+            st.rerun()
+
+st.markdown(
+    '<div class="nex-pillbar"><span>FREE</span><span>•</span><span>POWERFUL</span><span>•</span><span>INFINITE</span></div>',
+    unsafe_allow_html=True,
+)
+
+uploaded = []
+upi_mode = False
+if st.session_state["show_uploader"]:
+    uploaded = st.file_uploader(
+        "Upload files (images, ZIP, PDF, CSV, TXT, MD)",
+        type=["png", "jpg", "jpeg", "webp", "zip", "pdf", "csv", "txt", "md"],
+        accept_multiple_files=True,
+    )
+    if st.session_state["format_choice"] == "XLS" and uploaded:
+        upi_mode = st.checkbox("Group UPI screenshots by date (Date | Screenshot 1..N)", value=True)
+
+section = st.session_state["format_choice"]
+
+if submitted:
+    prompt_clean = (prompt or "").strip() or "Uploaded Files Report"
+    st.session_state["chats"][section].append({"role": "user", "text": prompt_clean})
+
+    if section == "XLS" and uploaded and (upi_mode or any(f.name.lower().endswith(".zip") for f in uploaded)):
+        fbytes, info = build_upi_excel(uploaded)
+        st.session_state["chats"][section].append({
+            "role": "assistant",
+            "summary": f"upi_transactions.xlsx ({info['total_images']} images, {info['dates_found']} dates, {info['unverified']} unverified).",
+            "filename": "upi_transactions.xlsx",
+            "file_bytes": fbytes,
+            "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        })
+        st.session_state["show_uploader"] = False
+        st.rerun()
+
+    images, csvs, notes = unpack_uploads(uploaded)
+    urls = extract_urls_from_text(prompt_clean)
+    topic, req_words = extract_topic_and_words(re.sub(r"https?://\S+", "", prompt_clean))
+    target_words = req_words or DEFAULT_FULL_WORDS
+
+    sources, all_sections = [], []
+    if urls:
+        for u in urls:
+            r = extract_page(u)
+            if r.get("ok"):
+                sources.append(r)
+                all_sections.extend(r["sections"])
+    elif topic != "Uploaded Files Report":
+        for r in fetch_wikipedia_main(topic):
+            if r.get("ok"):
+                sources.append(r)
+                all_sections.extend(r["sections"])
+
+    trimmed = trim_sections_to_words(all_sections, target_words)
+    slug = re.sub(r"[^a-z0-9]+", "_", topic.lower()).strip("_") or "nexora_report"
+    if section == "PDF":
+        fbytes, fname, mime = build_pdf(topic, sources, trimmed, images, notes), f"{slug}.pdf", "application/pdf"
+    elif section == "DOC":
+        fbytes, fname, mime = build_docx(topic, sources, trimmed, images, notes), f"{slug}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    else:
+        fbytes, fname, mime = build_xlsx(topic, trimmed, csvs, notes), f"{slug}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    st.session_state["chats"][section].append({
+        "role": "assistant",
+        "summary": f"Generated {fname} ({len(trimmed)} sections).",
+        "filename": fname,
+        "file_bytes": fbytes,
+        "mime": mime,
+    })
+    st.session_state["show_uploader"] = False
+    st.rerun()
+
+for i, item in enumerate(st.session_state["chats"][section]):
+    if item["role"] == "user":
+        st.write(f"**You:** {item['text']}")
+    else:
+        st.write(f"**NEXORA:** {item['summary']}")
+        st.download_button(f"⬇️ Download {item['filename']}", item["file_bytes"], item["filename"], item["mime"], key=f"dl_{section}_{i}")
