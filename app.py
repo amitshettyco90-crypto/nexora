@@ -1,4 +1,4 @@
-import base64
+   import base64
 import csv
 import io
 import os
@@ -827,18 +827,24 @@ bg_layer = f'url("{bg_uri}") center / cover no-repeat fixed,' if bg_uri else ""
 st.markdown(
     f"""
     <style>
+    html, body, .stApp, .nex-hero, .nex-hero-title, .nex-brand, .nex-feat, .nex-msg, div[data-testid="stForm"] {{
+        writing-mode: horizontal-tb !important;
+        text-orientation: mixed !important;
+        transform: none !important;
+    }}
     .stApp {{
         background:
-            linear-gradient(180deg, rgba(3, 7, 18, 0.72) 0%, rgba(5, 13, 36, 0.80) 55%, rgba(2, 5, 15, 0.92) 100%),
+            linear-gradient(180deg, rgba(3, 7, 18, 0.72) 0%, rgba(5, 13, 36, 0.82) 55%, rgba(2, 5, 15, 0.94) 100%),
             {bg_layer}
-            radial-gradient(ellipse at 50% 42%, rgba(56, 189, 248, 0.16), transparent 58%),
+            radial-gradient(ellipse at 50% 35%, rgba(56, 189, 248, 0.16), transparent 60%),
             linear-gradient(165deg, #000000 0%, #050b1f 55%, #09132e 100%);
         color: #F8FAFC;
     }}
     .block-container {{
-        max-width: 720px;
-        padding-top: 1.1rem;
-        padding-bottom: 2.6rem;
+        width: 100% !important;
+        max-width: 920px !important;
+        margin: 0 auto !important;
+        padding: 1.25rem 1.25rem 3rem 1.25rem !important;
     }}
     .nex-brand {{
         display: flex;
@@ -875,7 +881,7 @@ st.markdown(
     }}
     .nex-hero {{
         text-align: center;
-        padding: 0.6rem 0 1.25rem 0;
+        padding: 0.75rem 0 1.4rem 0;
     }}
     .nex-kicker {{
         font-size: 0.76rem;
@@ -886,10 +892,10 @@ st.markdown(
     }}
     .nex-hero-title {{
         font-family: Georgia, "Times New Roman", serif;
-        font-size: clamp(2.6rem, 7vw, 4.1rem);
+        font-size: clamp(2.2rem, 5vw, 3.8rem);
         font-weight: 500;
         letter-spacing: 0.14em;
-        line-height: 1.05;
+        line-height: 1.1;
         color: #FFFFFF;
         text-shadow: 0 0 28px rgba(96, 165, 250, 0.6), 0 4px 24px rgba(0, 0, 0, 0.85);
         margin: 0;
@@ -925,11 +931,17 @@ st.markdown(
     .nex-features {{
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 0.65rem;
+        gap: 0.75rem;
         margin-top: 1.25rem;
     }}
-    @media (max-width: 640px) {{
-        .nex-features {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+    @media (max-width: 768px) {{
+        .block-container {{
+            max-width: 100% !important;
+            padding: 0.85rem 0.75rem 2.2rem 0.75rem !important;
+        }}
+        .nex-features {{
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }}
     }}
     .nex-feat {{
         background: rgba(8, 16, 38, 0.76);
@@ -963,11 +975,18 @@ st.markdown(
         text-transform: uppercase;
     }}
     div[data-testid="stForm"] {{
+        width: 100% !important;
+        box-sizing: border-box !important;
         background: rgba(10, 22, 52, 0.74);
         border: 1px solid rgba(125, 211, 252, 0.45);
         border-radius: 20px;
-        padding: 1rem 1rem 0.85rem 1rem;
+        padding: 1rem 1.1rem 0.85rem 1.1rem;
         box-shadow: 0 0 28px rgba(37, 99, 235, 0.28), inset 0 0 18px rgba(96, 165, 250, 0.12);
+    }}
+    div[data-testid="stForm"] textarea {{
+        width: 100% !important;
+        min-height: 96px !important;
+        resize: vertical !important;
     }}
     div[data-testid="stFormSubmitButton"] > button[kind="primary"] {{
         width: 100%;
