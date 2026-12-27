@@ -709,12 +709,19 @@ st.markdown(
         padding: 0.2rem 0 1rem 0;
     }
     .nex-row-u {
-        padding: 0.75rem 0;
+        padding: 0.75rem 0.95rem 0.75rem 0;
+        margin-left: auto;
+        max-width: 68%;
+        text-align: right;
+        border-right: 2px solid #60A5FA;
         border-bottom: 1px solid rgba(255, 255, 255, 0.07);
         overflow-wrap: anywhere;
     }
     .nex-row-b {
         padding: 0.8rem 0 0.8rem 0.95rem;
+        margin-right: auto;
+        max-width: 82%;
+        text-align: left;
         border-left: 2px solid #A8C7FA;
         border-bottom: 1px solid rgba(255, 255, 255, 0.07);
         overflow-wrap: anywhere;
@@ -744,6 +751,11 @@ st.markdown(
         color: #E2E8F0;
         font-size: 0.98rem;
         line-height: 1.6;
+    }
+    @media (max-width: 640px) {
+        .nex-row-u, .nex-row-b {
+            max-width: 92%;
+        }
     }
     .stButton > button, .stDownloadButton > button {
         background: rgba(30, 36, 51, 0.92) !important;
