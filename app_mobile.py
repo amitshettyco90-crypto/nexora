@@ -1,4 +1,6 @@
 import base64
+from collections import defaultdict
+from datetime import datetime
 import html
 import io
 import json
@@ -7,30 +9,34 @@ import re
 import unicodedata
 import urllib.parse
 import urllib.request
-import zipfile
-from collections import defaultdict
-from datetime import datetime
 from xml.sax.saxutils import escape
+import zipfile
 
 from docx import Document
 import openpyxl
 from openpyxl.drawing.image import Image as XLImage
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
-from PIL import Image, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
+from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.platypus import (
+    BaseDocTemplate,
+    Flowable,
+    Frame,
     HRFlowable,
     Image as RLImage,
+    NextPageTemplate,
     PageBreak,
+    PageTemplate,
     Paragraph,
-    SimpleDocTemplate,
     Spacer,
     Table,
     TableStyle,
 )
+from reportlab.platypus.tableofcontents import TableOfContents
 import streamlit as st
 
 try:
@@ -52,7 +58,9 @@ except Exception:
     plt = None
 
 MODES = ("XLS", "DOC", "PDF")
+PDF_TEMPLATES = ("Report Deck", "Resume", "Letter")
 BG_FILENAME = "4f0149c8c6cd312cc01daaa908814d49.jpg.jpeg"
+
 MONTHS = {
     "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
     "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6,
@@ -62,38 +70,209 @@ MONTHS = {
 
 _SEARCH_CACHE: dict[str, list[dict[str, str]]] = {}
 
-_SECTIONS = [
+_DECK_SECTIONS = [
     (
-        "Executive Overview",
-        "How the subject is structured, what drives its baseline trajectory, and where analysts start.",
-        "Focus on structural fundamentals before reacting to short-term headlines.",
+        "Introduction",
+        "Core context, definitions, and why the topic matters right now.",
+        "Anchor decisions to verified baseline data before chasing short-term noise.",
+        "card",
     ),
     (
-        "Growth Drivers & Composition",
-        "Demand pillars, sectoral contribution, and how capital formation interacts with output.",
-        "Separate volume expansion from price or valuation effects.",
+        "Historical Milestones",
+        "Key inflection points that shaped today's landscape.",
+        "Past breakthroughs set the ceiling for current infrastructure.",
+        "timeline",
     ),
     (
-        "Policy, Prices & Credit",
-        "Rate transmission, liquidity conditions, taxation, and how incentives reach households and firms.",
-        "Track core persistence separately from seasonal or supply shocks.",
+        "Current Advancements",
+        "Active systems, tooling, and operational shifts in practice.",
+        "Adoption accelerates fastest where unit costs fall predictably.",
+        "features",
     ),
     (
-        "External Trade & Resilience",
-        "Cross-border flows, currency buffers, supply-chain exposure, and shock absorption.",
-        "Diversification matters most during global tightening or tariff shifts.",
+        "Future Prospects",
+        "Medium-term trajectories, emerging markets, and strategic bets.",
+        "Balance frontier ambition with repeatable execution.",
+        "features",
     ),
     (
-        "Infrastructure & Execution",
-        "Physical bottlenecks, digital rails, institutional capacity, and implementation timelines.",
-        "Policy intent only compounds when last-mile execution stays consistent.",
+        "Challenges and Solutions",
+        "Primary bottlenecks and practical countermeasures.",
+        "Pair technical mitigations with governance and clear ownership.",
+        "table",
     ),
     (
-        "Risks & Watchpoints",
-        "Key vulnerabilities, tail scenarios, and practical metrics to monitor next.",
-        "Anchor every takeaway to a clear timeframe and source definition.",
+        "Impact and Takeaways",
+        "Real-world consequences for institutions, builders, and everyday users.",
+        "Compounding clarity beats one-off reports.",
+        "quote",
+    ),
+    (
+        "Conclusion",
+        "Synthesis of the core thesis and immediate next steps.",
+        "Turn insights into a scoped checklist with measurable milestones.",
+        "quote",
     ),
 ]
+
+
+class _DeckCanvas(rl_canvas.Canvas):
+    """Tracks total pages so footers can render 'Page X of Y' cleanly."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._saved_page_states = []
+
+    def showPage(self):
+        self._saved_page_states.append(dict(self.__dict__))
+        self._startPage()
+
+    def save(self):
+        num_pages = len(self._saved_page_states)
+        for state in self._saved_page_states:
+            self.__dict__.update(state)
+            self._draw_deck_chrome(num_pages)
+            super().showPage()
+        super().save()
+
+    def _draw_deck_chrome(self, total_pages: int):
+        tpl = getattr(self, "_nex_template", "body")
+        w, h = A4
+        bg_path = Path(__file__).resolve().parent / BG_FILENAME
+
+        if tpl in ("cover", "back"):
+            if bg_path.exists():
+                try:
+                    self.drawImage(
+                        str(bg_path), 0, 0, width=w, height=h,
+                        preserveAspectRatio=False, mask="auto"
+                    )
+                except Exception:
+                    pass
+            self.setFillColor(colors.HexColor("#060B16"))
+            self.setFillAlpha(0.72)
+            self.rect(0, 0, w, h, stroke=0, fill=1)
+            self.setFillAlpha(1.0)
+
+            # Bottom bar
+            self.setFillColor(colors.HexColor("#050912"))
+            self.rect(0, 0, w, 34, stroke=0, fill=1)
+            self.setFillColor(colors.HexColor("#60A5FA"))
+            self.setFont("Helvetica-Bold", 10)
+            self.drawString(36, 12, "N  NEXORA")
+            self.setFillColor(colors.HexColor("#CBD5E1"))
+            self.setFont("Helvetica", 8.5)
+            label = "Explore. Analyse. Innovate." if tpl == "back" else f"Page {self._pageNumber} of {total_pages}"
+            self.drawRightString(w - 36, 12, label)
+            return
+
+        # Body & TOC pages: crisp white with subtle top accent & footer bar
+        self.setFillColor(colors.HexColor("#1D4ED8"))
+        self.rect(0, h - 5, w, 5, stroke=0, fill=1)
+
+        self.setStrokeColor(colors.HexColor("#CBD5E1"))
+        self.setLineWidth(0.7)
+        self.line(36, 36, w - 36, 36)
+
+        self.setFillColor(colors.HexColor("#0F172A"))
+        self.setFont("Helvetica-Bold", 9.5)
+        self.drawString(36, 19, "N  NEXORA")
+
+        self.setFillColor(colors.HexColor("#64748B"))
+        self.setFont("Helvetica", 8.5)
+        self.drawRightString(w - 36, 19, f"Page {self._pageNumber} of {total_pages}")
+
+
+class _TimelineFlowable(Flowable):
+    def __init__(self, items: list[tuple[str, str]], width: float):
+        super().__init__()
+        self.items = items
+        self.width = width
+        self.row_h = 44
+        self.height = max(80, len(items) * self.row_h + 10)
+
+    def draw(self):
+        c = self.canv
+        line_x = 76
+        accent = colors.HexColor("#1D4ED8")
+        c.setStrokeColor(colors.HexColor("#93C5FD"))
+        c.setLineWidth(2)
+        if len(self.items) > 1:
+            top_y = self.height - 18
+            bot_y = self.height - (len(self.items) - 1) * self.row_h - 18
+            c.line(line_x, bot_y, line_x, top_y)
+
+        for idx, (year, desc) in enumerate(self.items):
+            y = self.height - idx * self.row_h - 18
+            c.setFillColor(accent)
+            c.setFont("Helvetica-Bold", 11)
+            c.drawString(0, y - 4, year)
+
+            c.setFillColor(colors.white)
+            c.setStrokeColor(accent)
+            c.setLineWidth(2)
+            c.circle(line_x, y, 5, stroke=1, fill=1)
+
+            c.setFillColor(colors.HexColor("#1E293B"))
+            c.setFont("Helvetica", 9.8)
+            c.drawString(line_x + 18, y - 3, desc[:78])
+
+
+def _rounded_image_bytes(pil_img: Image.Image, target_w: int, target_h: int, radius: int = 18) -> bytes:
+    im = ImageOps.fit(pil_img.convert("RGB"), (target_w, target_h), method=Image.Resampling.LANCZOS)
+    mask = Image.new("L", (target_w, target_h), 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle((0, 0, target_w, target_h), radius=radius, fill=255)
+    out = Image.new("RGBA", (target_w, target_h), (0, 0, 0, 0))
+    out.paste(im.convert("RGBA"), (0, 0), mask)
+    buf = io.BytesIO()
+    out.save(buf, format="PNG", optimize=True)
+    return buf.getvalue()
+
+
+def _make_topic_visual(topic: str, index: int) -> bytes | None:
+    if plt is None:
+        return None
+    palettes = [
+        ("#0B1736", "#38BDF8", "#1D4ED8"),
+        ("#0F172A", "#60A5FA", "#2563EB"),
+        ("#111827", "#93C5FD", "#0284C7"),
+    ]
+    bg, line_c, fill_c = palettes[index % len(palettes)]
+    fig, ax = plt.subplots(figsize=(6.6, 2.2), dpi=160)
+    fig.patch.set_facecolor(bg)
+    ax.set_facecolor(bg)
+
+    import math
+    xs = [i * 0.25 for i in range(40)]
+    if index % 3 == 0:
+        ys = [math.sin(x + index) * 0.4 + 0.6 + (x * 0.04) for x in xs]
+        ax.fill_between(xs, ys, 0, color=fill_c, alpha=0.35)
+        ax.plot(xs, ys, color=line_c, linewidth=2.2)
+    elif index % 3 == 1:
+        cats = ["Pillar A", "Pillar B", "Pillar C", "Pillar D"]
+        vals = [72, 85, 64, 91]
+        ax.bar(cats, vals, color=line_c, width=0.52)
+        ax.set_ylim(0, 105)
+        ax.tick_params(colors="#E2E8F0", labelsize=8)
+    else:
+        ys = [math.cos(x * 0.7) * 0.35 + 0.55 for x in xs]
+        ax.plot(xs, ys, color=line_c, linewidth=2.2)
+        ax.scatter(xs[::6], [ys[i] for i in range(0, len(xs), 6)], color="#F8FAFC", s=24)
+
+    ax.set_title(f"{topic}  —  Visual {index + 1}", color="#F8FAFC", fontsize=9.5, loc="left", pad=6)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    if index % 3 != 1:
+        ax.set_xticks([])
+        ax.set_yticks([])
+
+    plt.tight_layout()
+    buf = io.BytesIO()
+    fig.savefig(buf, format="PNG", dpi=160, facecolor=bg)
+    plt.close(fig)
+    pil = Image.open(io.BytesIO(buf.getvalue()))
+    return _rounded_image_bytes(pil, 960, 320, radius=22)
 
 
 def _norm_date(y: int, m: int, d: int):
@@ -170,9 +349,6 @@ def _extract_images_and_notes(files):
             try:
                 doc = pdfium.PdfDocument(raw)
                 page_count = len(doc)
-                if page_count == 0:
-                    notes.append(f"PDF has 0 pages: {name}")
-                    continue
                 for i in range(page_count):
                     page = None
                     bitmap = None
@@ -181,27 +357,16 @@ def _extract_images_and_notes(files):
                         bitmap = page.render(scale=1.5)
                         pil = bitmap.to_pil().convert("RGB")
                         extracted.append((f"{name} [p{i + 1}]", pil))
-                    except Exception as exc:
-                        notes.append(f"PDF page {i + 1} error ({name}): {type(exc).__name__}: {exc}")
                     finally:
                         if bitmap is not None:
-                            try:
-                                bitmap.close()
-                            except Exception:
-                                pass
+                            bitmap.close()
                         if page is not None:
-                            try:
-                                page.close()
-                            except Exception:
-                                pass
+                            page.close()
             except Exception as exc:
                 notes.append(f"PDF error ({name}): {type(exc).__name__}: {exc}")
             finally:
                 if doc is not None:
-                    try:
-                        doc.close()
-                    except Exception:
-                        pass
+                    doc.close()
         elif low.endswith(".zip"):
             try:
                 with zipfile.ZipFile(io.BytesIO(raw)) as zf:
@@ -222,7 +387,7 @@ def _extract_images_and_notes(files):
     return extracted, notes
 
 
-def _clean_pdf_text(s: str) -> str:
+def _clean_text(s: str) -> str:
     txt = html.unescape(re.sub(r"<[^>]+>", " ", s or ""))
     txt = re.sub(r"\[[^\]]*[IPAəɪʊɔɛæθðʃʒŋɾ][^\]]*\]", "", txt)
     txt = unicodedata.normalize("NFKD", txt)
@@ -232,22 +397,20 @@ def _clean_pdf_text(s: str) -> str:
 
 
 def _title_topic(raw: str) -> str:
-    words = []
     minor = {"of", "and", "in", "on", "for", "to", "the", "a", "an"}
+    words = []
     for i, w in enumerate(raw.split()):
         low = w.lower()
         if i > 0 and low in minor:
             words.append(low)
         elif low == "india":
             words.append("India")
-        elif low == "indias":
-            words.append("India's")
         else:
             words.append(w.capitalize())
-    return " ".join(words) or "Topic Brief"
+    return " ".join(words) or "NEXORA Report"
 
 
-def _parse_doc_request(prompt: str, default_sections: int = 6, max_sections: int = 24):
+def _parse_doc_request(prompt: str, default_sections: int = 7, max_sections: int = 16):
     text = re.sub(r"\s+", " ", (prompt or "").strip())
     m_topic = re.search(r"""topic\s*["']([^"']+)["']""", text, re.IGNORECASE)
     if m_topic:
@@ -256,68 +419,52 @@ def _parse_doc_request(prompt: str, default_sections: int = 6, max_sections: int
         cleaned = re.sub(r"\b\d+\s*(?:pages?|sections?)\b", "", text, flags=re.IGNORECASE)
         cleaned = re.sub(
             r"^(?:please\s+)?(?:make|create|generate|build|write)\s+(?:me\s+)?",
-            "",
-            cleaned,
-            flags=re.IGNORECASE,
+            "", cleaned, flags=re.IGNORECASE,
         )
         cleaned = re.sub(
-            r"^(?:a|an)\s+(?:detailed\s+|clean\s+|short\s+)?(?:pdf|doc|docx|report|brief)\s+(?:on|about|for|of)?\s*",
-            "",
-            cleaned,
-            flags=re.IGNORECASE,
+            r"^(?:a|an)\s+(?:detailed\s+|clean\s+|short\s+)?(?:pdf|doc|docx|report|brief|resume|letter)\s+(?:on|about|for|of)?\s*",
+            "", cleaned, flags=re.IGNORECASE,
         )
         cleaned = re.sub(r"^(?:on|about|for|of)\s+", "", cleaned, flags=re.IGNORECASE)
-        topic_raw = cleaned.strip(" \"'.,") or "General Brief"
-
-    m_pages = re.search(r"\b(\d{1,3})\s*pages?\b", text, re.IGNORECASE)
+        topic_raw = cleaned.strip(" \"'.,") or "General Report"
+    m_pages = re.search(r"\b(\d{1,2})\s*pages?\b", text, re.IGNORECASE)
     sections = max(3, min(max_sections, int(m_pages.group(1)))) if m_pages else default_sections
-    return _title_topic(_clean_pdf_text(topic_raw)), sections
+    return _title_topic(_clean_text(topic_raw)), sections
 
 
 def _fetch_json(url: str, timeout: float = 4.0):
-    req = urllib.request.Request(url, headers={"User-Agent": "NEXORA/1.0 (mobile-brief)"})
+    req = urllib.request.Request(url, headers={"User-Agent": "NEXORA/1.0 (mobile-deck)"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8", errors="replace"))
 
 
 def _fetch_topic_extracts(topic: str, limit: int = 3) -> list[dict[str, str]]:
-    key = f"v3::{topic.lower()}::{limit}"
+    key = f"deck::{topic.lower()}::{limit}"
     if key in _SEARCH_CACHE:
         return _SEARCH_CACHE[key]
-
-    keywords = {
-        w.lower()
-        for w in re.findall(r"[A-Za-z]{4,}", topic)
-        if w.lower() not in {"economy", "economic", "overview", "report", "brief", "analysis"}
-    }
-
     hits: list[dict[str, str]] = []
     q = urllib.parse.quote(topic)
     try:
         data = _fetch_json(
-            f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit=8"
+            f"https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch={q}&format=json&srlimit=6"
         )
         for item in data.get("query", {}).get("search", []):
-            title = _clean_pdf_text(item.get("title", ""))
+            title = _clean_text(item.get("title", ""))
             if not title:
                 continue
-            low_title = title.lower()
-            if keywords and not any(k in low_title for k in keywords):
-                continue
-            summary = _clean_pdf_text(item.get("snippet", ""))
+            summary = _clean_text(item.get("snippet", ""))
             try:
                 sdata = _fetch_json(
                     f"https://en.wikipedia.org/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles={urllib.parse.quote(title)}&format=json"
                 )
                 for p in sdata.get("query", {}).get("pages", {}).values():
-                    ext = _clean_pdf_text(p.get("extract", ""))
+                    ext = _clean_text(p.get("extract", ""))
                     if ext:
-                        summary = ext[:620]
+                        summary = ext[:560]
                         break
             except Exception:
                 pass
             hits.append({
-                "source": "Wikipedia",
                 "title": title,
                 "summary": summary,
                 "url": f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}",
@@ -326,43 +473,8 @@ def _fetch_topic_extracts(topic: str, limit: int = 3) -> list[dict[str, str]]:
                 break
     except Exception:
         pass
-
     _SEARCH_CACHE[key] = hits
     return hits
-
-
-def _make_chart_png(title: str, labels: list[str], values: list[float], xlabel: str) -> bytes | None:
-    if plt is None or not labels:
-        return None
-    fig, ax = plt.subplots(figsize=(6.4, 2.35), dpi=170)
-    fig.patch.set_facecolor("#FFFFFF")
-    ax.set_facecolor("#F8FAFC")
-
-    bars = ax.barh(labels[::-1], values[::-1], color="#1E3A8A", height=0.55)
-    ax.set_title(title, fontsize=10, fontweight="bold", color="#0F172A", loc="left", pad=8)
-    ax.set_xlabel(xlabel, fontsize=8, color="#475569")
-    ax.tick_params(axis="both", labelsize=8, colors="#1E293B")
-    ax.spines["top"].set_visible(False)
-    ax.spines["right"].set_visible(False)
-    ax.grid(axis="x", linestyle="--", alpha=0.45, color="#CBD5E1")
-
-    max_v = max(values) if values else 1.0
-    for bar, v in zip(bars, values[::-1]):
-        ax.text(
-            bar.get_width() + max_v * 0.02,
-            bar.get_y() + bar.get_height() / 2,
-            f"{int(round(v))}",
-            va="center",
-            ha="left",
-            fontsize=8,
-            color="#0F172A",
-        )
-
-    plt.tight_layout()
-    buf = io.BytesIO()
-    fig.savefig(buf, format="PNG", dpi=170)
-    plt.close(fig)
-    return buf.getvalue()
 
 
 def build_upi_xlsx(files, max_w: int = 180, max_h: int = 320):
@@ -371,7 +483,6 @@ def build_upi_xlsx(files, max_w: int = 180, max_h: int = 320):
     for label, img in extracted:
         dt, method = _detect_upi_date(img, label)
         grouped[dt].append((label, img, method))
-
     dated = sorted([k for k in grouped if k is not None])
     ordered = dated + ([None] if grouped.get(None) else [])
     max_cols = max([len(grouped[k]) for k in ordered], default=1)
@@ -432,184 +543,243 @@ def build_upi_xlsx(files, max_w: int = 180, max_h: int = 320):
 
 def build_doc_bytes(prompt: str, files) -> tuple[bytes, int]:
     _, notes = _extract_images_and_notes(files)
-    topic, sections_count = _parse_doc_request(prompt, default_sections=6, max_sections=24)
+    topic, sections_count = _parse_doc_request(prompt, default_sections=6, max_sections=16)
     hits = _fetch_topic_extracts(topic, limit=3)
-
     doc = Document()
     doc.add_heading(topic, level=0)
     doc.add_paragraph(f"NEXORA Brief  |  Sections: {sections_count}  |  Sources: {len(hits)}")
     for n in notes:
-        doc.add_paragraph(_clean_pdf_text(n))
-
+        doc.add_paragraph(_clean_text(n))
     for i in range(sections_count):
-        title, overview, takeaway = _SECTIONS[i % len(_SECTIONS)]
+        title, overview, takeaway, _ = _DECK_SECTIONS[i % len(_DECK_SECTIONS)]
         doc.add_heading(f"{i + 1}. {title}", level=1)
         doc.add_paragraph(overview)
         if hits:
-            h = hits[i % len(hits)]
-            doc.add_paragraph(h["summary"])
+            doc.add_paragraph(hits[i % len(hits)]["summary"])
         doc.add_paragraph(f"Key takeaway: {takeaway}")
-
-    if hits:
-        doc.add_heading("Sources", level=1)
-        for idx, h in enumerate(hits, 1):
-            doc.add_paragraph(f"{idx}. {h['title']} - {h['url']}")
-
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue(), len(hits)
 
 
-def build_pdf_bytes(prompt: str, files) -> tuple[bytes, int]:
-    _, notes = _extract_images_and_notes(files)
-    topic, sections_count = _parse_doc_request(prompt, default_sections=6, max_sections=24)
-    hits = _fetch_topic_extracts(topic, limit=3)
+def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[bytes, int]:
+    extracted, notes = _extract_images_and_notes(files)
+    topic, sections_count = _parse_doc_request(prompt, default_sections=7, max_sections=12)
+    hits = _fetch_topic_extracts(topic, limit=4)
 
     buf = io.BytesIO()
-    pdf = SimpleDocTemplate(
-        buf,
-        pagesize=A4,
-        leftMargin=38,
-        rightMargin=38,
-        topMargin=52,
-        bottomMargin=42,
-        title=topic,
-    )
+    w, h = A4
+    margin_x = 38
+    content_w = w - 2 * margin_x
 
     styles = getSampleStyleSheet()
-    sec_title = styles["Heading2"].clone("SecTitle")
-    sec_title.textColor = colors.HexColor("#0F172A")
-    sec_title.fontSize = 12
-    sec_title.leading = 16
-    sec_title.spaceBefore = 12
-    sec_title.spaceAfter = 3
-
-    body = styles["BodyText"].clone("CleanBody")
-    body.textColor = colors.HexColor("#1E293B")
-    body.fontSize = 9.6
-    body.leading = 14.2
-
-    callout_style = styles["BodyText"].clone("Callout")
-    callout_style.textColor = colors.HexColor("#1E3A8A")
-    callout_style.fontSize = 9
-    callout_style.leading = 13
-
-    def _header_footer(canvas, doc):
-        canvas.saveState()
-        w, h = A4
-        canvas.setFillColor(colors.HexColor("#0F172A"))
-        canvas.rect(0, h - 34, w, 34, stroke=0, fill=1)
-        canvas.setFont("Helvetica-Bold", 8.5)
-        canvas.setFillColor(colors.white)
-        canvas.drawString(38, h - 20, "NEXORA")
-        canvas.setFont("Helvetica", 8.5)
-        canvas.setFillColor(colors.HexColor("#CBD5E1"))
-        canvas.drawRightString(w - 38, h - 20, topic[:48])
-
-        canvas.setStrokeColor(colors.HexColor("#E2E8F0"))
-        canvas.setLineWidth(0.6)
-        canvas.line(38, 30, w - 38, 30)
-        canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(colors.HexColor("#64748B"))
-        canvas.drawString(38, 18, "NEXORA Brief")
-        canvas.drawRightString(w - 38, 18, f"{doc.page}")
-        canvas.restoreState()
-
-    hero = Table(
-        [[Paragraph(f"<font color='#93C5FD' size='8'>BRIEF</font><br/><font color='#FFFFFF' size='18'><b>{escape(topic)}</b></font>", styles["Normal"])]],
-        colWidths=[A4[0] - 76],
+    h1 = ParagraphStyle(
+        "DeckH1", parent=styles["Heading1"],
+        fontName="Times-Bold", fontSize=24, leading=29,
+        textColor=colors.HexColor("#0F172A"), spaceAfter=6,
     )
-    hero.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
-        ("LEFTPADDING", (0, 0), (-1, -1), 16),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 16),
-        ("TOPPADDING", (0, 0), (-1, -1), 14),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 14),
-    ]))
+    body = ParagraphStyle(
+        "DeckBody", parent=styles["BodyText"],
+        fontName="Helvetica", fontSize=10.3, leading=15.5,
+        textColor=colors.HexColor("#1E293B"), spaceAfter=8,
+    )
+    quote_s = ParagraphStyle(
+        "DeckQuote", parent=styles["BodyText"],
+        fontName="Times-Italic", fontSize=13, leading=18.5,
+        textColor=colors.HexColor("#0F172A"), alignment=1,
+    )
 
-    story = [hero, Spacer(1, 10)]
+    if template == "Resume":
+        doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=44, rightMargin=44, topMargin=44, bottomMargin=44)
+        frame = Frame(44, 44, w - 88, h - 88, id="normal")
+        doc.addPageTemplates([PageTemplate(id="resume", frames=[frame])])
+        story = [
+            Paragraph(escape(topic.upper()), ParagraphStyle("CVName", fontName="Times-Bold", fontSize=22, alignment=1, textColor=colors.HexColor("#0F172A"))),
+            Spacer(1, 8),
+            HRFlowable(width="100%", thickness=1.2, color=colors.HexColor("#0F766E"), spaceAfter=12),
+        ]
+        for i in range(min(sections_count, 5)):
+            sec_t, overview, takeaway, _ = _DECK_SECTIONS[i]
+            story.append(Paragraph(escape(sec_t.upper()), ParagraphStyle("CVSec", fontName="Helvetica-Bold", fontSize=11, textColor=colors.HexColor("#0F766E"), spaceBefore=8, spaceAfter=4)))
+            story.append(Paragraph(escape(hits[i % len(hits)]["summary"] if hits else overview), body))
+            story.append(Paragraph(escape(f"- {takeaway}"), body))
+        doc.build(story)
+        return buf.getvalue(), len(hits)
 
-    if hits:
-        png = _make_chart_png(
-            "Source Coverage",
-            [h["title"][:24] for h in hits],
-            [float(max(50, len(h["summary"]))) for h in hits],
-            "Summary length (chars)",
-        )
-        if png:
-            story.append(RLImage(io.BytesIO(png), width=A4[0] - 76, height=2.2 * inch))
-            story.append(Spacer(1, 8))
+    if template == "Letter":
+        doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=52, rightMargin=52, topMargin=64, bottomMargin=64)
+        frame = Frame(52, 64, w - 104, h - 128, id="normal")
+        doc.addPageTemplates([PageTemplate(id="letter", frames=[frame])])
+        story = [
+            Paragraph("NEXORA STUDIO", ParagraphStyle("LBrand", fontName="Helvetica-Bold", fontSize=18, textColor=colors.HexColor("#334155"))),
+            Paragraph(datetime.now().strftime("%B %d, %Y"), ParagraphStyle("LDate", fontName="Helvetica", fontSize=9.5, textColor=colors.HexColor("#64748B"), spaceAfter=18)),
+            Paragraph(escape(topic), h1),
+            Spacer(1, 8),
+        ]
+        for i in range(min(sections_count, 4)):
+            _, overview, takeaway, _ = _DECK_SECTIONS[i]
+            txt = hits[i % len(hits)]["summary"] if hits else f"{overview} {takeaway}"
+            story.append(Paragraph(escape(txt), body))
+        doc.build(story)
+        return buf.getvalue(), len(hits)
 
-    if notes:
-        story.append(Paragraph("Attached Notes", sec_title))
-        for n in notes[:4]:
-            story.append(Paragraph(escape(_clean_pdf_text(n)), body))
-        story.append(Spacer(1, 6))
+    # Default: NEXORA Report Deck (Cover + TOC + Sections + References + Back Cover)
+    doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=margin_x, rightMargin=margin_x, topMargin=46, bottomMargin=54, title=topic)
+
+    def _on_cover(canvas, _doc):
+        canvas._nex_template = "cover"
+
+    def _on_toc(canvas, _doc):
+        canvas._nex_template = "toc"
+
+    def _on_body(canvas, _doc):
+        canvas._nex_template = "body"
+
+    def _on_back(canvas, _doc):
+        canvas._nex_template = "back"
+
+    doc.addPageTemplates([
+        PageTemplate(id="cover", frames=[Frame(margin_x, 56, content_w, h - 110, id="c")], onPage=_on_cover),
+        PageTemplate(id="toc", frames=[Frame(margin_x, 56, content_w, h - 110, id="t")], onPage=_on_toc),
+        PageTemplate(id="body", frames=[Frame(margin_x, 56, content_w, h - 110, id="b")], onPage=_on_body),
+        PageTemplate(id="back", frames=[Frame(margin_x, 56, content_w, h - 110, id="k")], onPage=_on_back),
+    ])
+
+    toc = TableOfContents()
+    toc.levelStyles = [
+        ParagraphStyle(fontName="Helvetica", fontSize=11, leftIndent=0, firstLineIndent=0, spaceBefore=6, leading=15, textColor=colors.HexColor("#0F172A")),
+    ]
+
+    story = [
+        NextPageTemplate("cover"),
+        Spacer(1, 36),
+        Paragraph("<font color='#60A5FA'><b>N</b></font>  <font color='#FFFFFF'><b>NEXORA</b></font>", ParagraphStyle("CHdr", fontName="Helvetica-Bold", fontSize=22, textColor=colors.white)),
+        Paragraph("<font color='#94A3B8'>Explore. Analyse. Innovate.</font>", ParagraphStyle("CSub", fontName="Helvetica", fontSize=10.5, spaceAfter=72)),
+        Paragraph(escape(topic), ParagraphStyle("CTitle", fontName="Times-Bold", fontSize=38, leading=44, textColor=colors.white, spaceAfter=14)),
+        Paragraph("<i>Innovation. Discovery. A Greater Tomorrow.</i>", ParagraphStyle("CTag", fontName="Times-Italic", fontSize=14, textColor=colors.HexColor("#BAE6FD"), spaceAfter=140)),
+        HRFlowable(width="22%", thickness=2, color=colors.HexColor("#60A5FA"), hAlign="LEFT", spaceAfter=18),
+        Paragraph("<b>Prepared By:</b> NEXORA Research Division", ParagraphStyle("CMeta", fontName="Helvetica", fontSize=10, textColor=colors.HexColor("#E2E8F0"), spaceAfter=4)),
+        Paragraph(f"<b>Date:</b> {datetime.now().strftime('%B %Y')}", ParagraphStyle("CMeta2", fontName="Helvetica", fontSize=10, textColor=colors.HexColor("#E2E8F0"))),
+
+        PageBreak(),
+        NextPageTemplate("toc"),
+        Paragraph("Table of Contents", h1),
+        HRFlowable(width="100%", thickness=1.2, color=colors.HexColor("#1D4ED8"), spaceAfter=16),
+        toc,
+        Spacer(1, 24),
+        NextPageTemplate("body"),
+        PageBreak(),
+    ]
+
+    user_imgs = [img for _, img in extracted]
 
     for i in range(sections_count):
-        title, overview, takeaway = _SECTIONS[i % len(_SECTIONS)]
-        story.append(Paragraph(escape(f"{i + 1}. {title}"), sec_title))
-        story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#E2E8F0"), spaceAfter=5))
-        story.append(Paragraph(escape(overview), body))
-        if hits:
-            h = hits[i % len(hits)]
-            story.append(Spacer(1, 3))
-            story.append(Paragraph(escape(h["summary"]), body))
-        box = Table(
-            [[Paragraph(escape(f"Takeaway: {takeaway}"), callout_style)]],
-            colWidths=[A4[0] - 76],
-        )
-        box.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EFF6FF")),
-            ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#1D4ED8")),
-            ("LEFTPADDING", (0, 0), (-1, -1), 10),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-            ("TOPPADDING", (0, 0), (-1, -1), 6),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-        ]))
-        story.append(Spacer(1, 5))
-        story.append(box)
+        title, overview, takeaway, style_kind = _DECK_SECTIONS[i % len(_DECK_SECTIONS)]
+        heading_txt = f"{i + 1}. {title}"
+        story.append(Paragraph(escape(heading_txt), h1))
+        story.append(HRFlowable(width="100%", thickness=1.2, color=colors.HexColor("#1D4ED8"), spaceAfter=12))
+
+        source_para = hits[i % len(hits)]["summary"] if hits else overview
+        story.append(Paragraph(escape(source_para), body))
+
+        if style_kind == "timeline":
+            timeline_items = [
+                ("Phase 1", "Baseline architecture and early adoption"),
+                ("Phase 2", "Standardization and scale-up"),
+                ("Phase 3", "Automation and cross-sector integration"),
+                ("Phase 4", "Resilient, data-driven operations"),
+            ]
+            story.append(Spacer(1, 8))
+            story.append(_TimelineFlowable(timeline_items, content_w))
+        elif style_kind == "features":
+            feat_rows = [
+                ["Core Pillar", "Operational Impact"],
+                ["Speed & Clarity", "Deterministic generation with zero manual formatting."],
+                ["Source Grounding", "Structured summaries paired with verifiable references."],
+                ["Export Readiness", "Clean layouts for mobile review and desktop sharing."],
+            ]
+            tbl = Table(feat_rows, colWidths=[content_w * 0.34, content_w * 0.66])
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EFF6FF")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9.5),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#DBEAFE")),
+                ("BACKGROUND", (0, 1), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("PADDING", (0, 0), (-1, -1), 8),
+            ]))
+            story.append(tbl)
+        elif style_kind == "table":
+            tbl_rows = [
+                ["Challenge", "Practical Solution"],
+                ["Fragmented sources", "Consolidate notes, uploads, and extracts before export."],
+                ["Inconsistent formatting", "Enforce fixed page templates, margins, and typography."],
+                ["Review bottlenecks", "Highlight key takeaways and risk watchpoints upfront."],
+            ]
+            tbl = Table(tbl_rows, colWidths=[content_w * 0.42, content_w * 0.58])
+            tbl.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9.5),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                ("PADDING", (0, 0), (-1, -1), 8),
+            ]))
+            story.append(tbl)
+        elif style_kind == "quote":
+            qbox = Table(
+                [[Paragraph(escape(f"\"{takeaway}\""), quote_s)]],
+                colWidths=[content_w],
+            )
+            qbox.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#EFF6FF")),
+                ("LINEBEFORE", (0, 0), (0, -1), 4, colors.HexColor("#1D4ED8")),
+                ("PADDING", (0, 0), (-1, -1), 16),
+            ]))
+            story.append(Spacer(1, 8))
+            story.append(qbox)
+
+        story.append(Spacer(1, 14))
+        if user_imgs:
+            img_bytes = _rounded_image_bytes(user_imgs[i % len(user_imgs)], 960, 320, radius=22)
+            story.append(RLImage(io.BytesIO(img_bytes), width=content_w, height=content_w / 3.0))
+        else:
+            vis = _make_topic_visual(topic, i)
+            if vis:
+                story.append(RLImage(io.BytesIO(vis), width=content_w, height=content_w / 3.0))
+
+        if i < sections_count - 1:
+            story.append(PageBreak())
 
     if hits:
         story.append(PageBreak())
-        story.append(Paragraph("Sources", sec_title))
-        rows = [["#", "Article", "Link"]]
-        for idx, h in enumerate(hits, 1):
-            rows.append([str(idx), h["title"], h["url"]])
-        tbl = Table(rows, colWidths=[0.4 * inch, 2.3 * inch, A4[0] - 76 - 2.7 * inch], repeatRows=1)
-        tbl.setStyle(TableStyle([
+        story.append(Paragraph("References", h1))
+        story.append(HRFlowable(width="100%", thickness=1.2, color=colors.HexColor("#1D4ED8"), spaceAfter=12))
+        ref_rows = [["#", "Source", "URL"]]
+        for idx, h_item in enumerate(hits, 1):
+            ref_rows.append([str(idx), h_item["title"], h_item["url"]])
+        rtbl = Table(ref_rows, colWidths=[34, 175, content_w - 209], repeatRows=1)
+        rtbl.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0F172A")),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8.2),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.6),
             ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
-            ("PADDING", (0, 0), (-1, -1), 6),
+            ("PADDING", (0, 0), (-1, -1), 7),
         ]))
-        story.append(tbl)
+        story.append(rtbl)
 
-    pdf.build(story, onFirstPage=_header_footer, onLaterPages=_header_footer)
+    story.append(NextPageTemplate("back"))
+    story.append(PageBreak())
+    story.append(Spacer(1, 130))
+    story.append(Paragraph("<font color='#60A5FA'><b>N</b></font>  <font color='#FFFFFF'><b>NEXORA</b></font>", ParagraphStyle("BHdr", fontName="Helvetica-Bold", fontSize=28, alignment=1)))
+    story.append(Paragraph("Explore. Analyse. Innovate.", ParagraphStyle("BSub", fontName="Helvetica", fontSize=11, alignment=1, textColor=colors.HexColor("#CBD5E1"), spaceAfter=48)))
+    story.append(Paragraph("Thank You", ParagraphStyle("BThk", fontName="Times-Italic", fontSize=34, alignment=1, textColor=colors.white, spaceAfter=10)))
+    story.append(Paragraph("For being a part of our journey.", ParagraphStyle("BNote", fontName="Helvetica", fontSize=10.5, alignment=1, textColor=colors.HexColor("#94A3B8"))))
+
+    # Two-pass build so TableOfContents gets exact page numbers
+    doc.multiBuild(story, canvasmaker=_DeckCanvas)
     return buf.getvalue(), len(hits)
-
-
-def talkative_tick(
-    mode: str,
-    files_count: int,
-    info: dict | None = None,
-    prompt: str = "",
-    hits_count: int = 0,
-) -> str:
-    if mode == "XLS" and info:
-        if info["embedded"] == 0:
-            reason = f" ({info['notes'][0]})" if info.get("notes") else ""
-            return f"No screenshots attached{reason} - tap the paperclip in the typing bar to add UPI images."
-        unv = info["unverified"]
-        tail = f" {unv} went to Unverified." if unv else " Every date matched."
-        return f"Packed {info['embedded']} screenshots across {info['dates']} dates.{tail}"
-    topic, sections_count = _parse_doc_request(prompt, default_sections=6, max_sections=24)
-    kind = "PDF" if mode == "PDF" else "DOC"
-    src_note = f"{hits_count} sources" if hits_count else "local outline"
-    return f"{kind} ready - {topic} ({sections_count} sections, {src_note}, {files_count} files)."
 
 
 def _bg_css(filename: str = BG_FILENAME) -> str:
@@ -621,208 +791,104 @@ def _bg_css(filename: str = BG_FILENAME) -> str:
     <style>
     .stApp {{
         background:
-            linear-gradient(180deg, rgba(9, 13, 22, 0.78) 0%, rgba(9, 13, 22, 0.90) 100%),
-            url("data:image/jpeg;base64,{b64}") center / cover no-repeat scroll !important;
+            linear-gradient(180deg, rgba(9, 13, 22, 0.78) 0%, rgba(9, 13, 22, 0.92) 100%),
+            url("data:image/jpeg;base64,{b64}") center / cover no-repeat fixed !important;
     }}
     </style>
     """
 
 
-st.set_page_config(
-    page_title="NEXORA",
-    page_icon="✦",
-    layout="centered",
-    initial_sidebar_state="collapsed",
-)
+st.set_page_config(page_title="NEXORA Mobile", page_icon="✦", layout="centered")
 
-if "mobile_mode" not in st.session_state:
-    st.session_state["mobile_mode"] = "XLS"
-if "mobile_chats" not in st.session_state:
-    st.session_state["mobile_chats"] = {m: [] for m in MODES}
-if "settings_notice" not in st.session_state:
-    st.session_state["settings_notice"] = False
+if "mob_mode" not in st.session_state:
+    st.session_state["mob_mode"] = "PDF"
+if "mob_pdf_tpl" not in st.session_state:
+    st.session_state["mob_pdf_tpl"] = "Report Deck"
+if "mob_chats" not in st.session_state:
+    st.session_state["mob_chats"] = {m: [] for m in MODES}
 
-mode = st.session_state["mobile_mode"]
-messages = st.session_state["mobile_chats"][mode]
+mode = st.session_state["mob_mode"]
+pdf_tpl = st.session_state["mob_pdf_tpl"]
+messages = st.session_state["mob_chats"][mode]
 
 st.markdown(_bg_css(), unsafe_allow_html=True)
-
 st.markdown(
     """
     <style>
-    .block-container {
-        max-width: 460px !important;
-        padding: 0.7rem 0.9rem 5.5rem 0.9rem !important;
-    }
-    header[data-testid="stHeader"] {
-        background: transparent !important;
-    }
-    .nex-hdr {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0.35rem 0.1rem 0.75rem 0.1rem;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-        margin-bottom: 0.65rem;
-    }
-    .nex-brand {
-        display: flex;
-        align-items: center;
-        gap: 0.55rem;
-        font-weight: 700;
-        letter-spacing: 0.18em;
-        color: #F8FAFC;
-        font-size: 1.05rem;
-    }
-    .nex-pill {
-        letter-spacing: 0.06em;
-        font-size: 0.72rem;
-        padding: 0.18rem 0.6rem;
-        border-radius: 999px;
-        background: #A8C7FA;
-        color: #0B1120;
-        font-weight: 700;
-    }
-    .nex-hello {
-        color: #E2E8F0;
-        font-size: 1.05rem;
-        font-weight: 600;
-        padding: 0.25rem 0.15rem 0.65rem 0.15rem;
-    }
-    .nex-bubble-u {
-        background: #1D4ED8;
-        color: #FFFFFF;
-        border-radius: 16px;
-        padding: 0.65rem 0.9rem;
-        margin: 0.45rem 0;
-        font-size: 0.95rem;
-    }
-    .nex-bubble-b {
-        background: #161B26;
-        border: 1px solid rgba(255, 255, 255, 0.16);
-        color: #F8FAFC;
-        border-radius: 16px;
-        padding: 0.7rem 0.9rem;
-        margin: 0.45rem 0;
-    }
-    .nex-tick {
-        font-size: 0.85rem;
-        color: #CBD5E1;
-    }
-    .stButton > button, .stDownloadButton > button {
-        background: #1E2433 !important;
-        color: #F8FAFC !important;
-        border: 1px solid rgba(255, 255, 255, 0.22) !important;
-        border-radius: 12px !important;
-        font-weight: 600 !important;
-    }
-    div[data-testid="stChatInput"] {
-        background: #181C26 !important;
-        border: 1px solid rgba(255, 255, 255, 0.24) !important;
-        border-radius: 24px !important;
-    }
-    div[data-testid="stChatInput"] textarea {
-        color: #F8FAFC !important;
-    }
+    .block-container { max-width: 560px !important; padding-bottom: 6rem !important; }
+    div[data-testid="stBottom"], div[data-testid="stBottom"] > div { background: transparent !important; }
     </style>
     """,
     unsafe_allow_html=True,
 )
 
-with st.sidebar:
-    st.markdown("### NEXORA")
-    choice = st.radio("Chat thread", MODES, index=MODES.index(mode))
-    if choice != mode:
-        st.session_state["mobile_mode"] = choice
+st.markdown(f"### NEXORA · `{mode}`")
+
+cols = st.columns(3)
+for idx, m in enumerate(MODES):
+    if cols[idx].button(m, use_container_width=True, key=f"m_mode_{m}"):
+        st.session_state["mob_mode"] = m
         st.rerun()
-    st.divider()
-    if st.button("Clear current chat", use_container_width=True):
-        st.session_state["mobile_chats"][mode] = []
-        st.rerun()
-    if st.button("Settings", use_container_width=True):
-        st.session_state["settings_notice"] = not st.session_state["settings_notice"]
-    if st.session_state["settings_notice"]:
-        st.caption("Settings placeholder - nothing wired yet.")
 
-st.markdown(
-    f'<div class="nex-hdr">'
-    f'<div class="nex-brand"><span>NEXORA</span><span class="nex-pill">{mode}</span></div>'
-    f'<span style="color:#CBD5E1;font-size:0.8rem;">Sidebar ☰</span>'
-    f'</div>',
-    unsafe_allow_html=True,
-)
+if mode == "PDF":
+    picked = st.selectbox("PDF Layout", PDF_TEMPLATES, index=PDF_TEMPLATES.index(pdf_tpl))
+    if picked != pdf_tpl:
+        st.session_state["mob_pdf_tpl"] = picked
+        pdf_tpl = picked
 
-st.markdown('<div class="nex-hello">Hello User</div>', unsafe_allow_html=True)
-
-if st.session_state["settings_notice"]:
-    st.info("Settings placeholder - nothing wired yet.")
-
-if not messages:
-    st.caption(f"{mode} mode ready. Use the paperclip in the bar below to attach files.")
-else:
-    for i, m in enumerate(messages):
-        if m["role"] == "user":
-            st.markdown(f'<div class="nex-bubble-u">{escape(m["text"])}</div>', unsafe_allow_html=True)
-        else:
-            st.markdown(
-                f'<div class="nex-bubble-b"><div class="nex-tick">{escape(m["tick"])}</div></div>',
-                unsafe_allow_html=True,
+for i, m in enumerate(messages):
+    if m["role"] == "user":
+        st.markdown(f"**You:** {escape(m['text'])}", unsafe_allow_html=True)
+    else:
+        st.markdown(f"**NEXORA:** {escape(m['tick'])}", unsafe_allow_html=True)
+        if m.get("bytes"):
+            st.download_button(
+                f"Download {m['filename']}",
+                data=m["bytes"],
+                file_name=m["filename"],
+                mime=m["mime"],
+                key=f"dl_mob_{mode}_{i}",
+                use_container_width=True,
             )
-            if m.get("bytes"):
-                st.download_button(
-                    f"Download {m['filename']}",
-                    data=m["bytes"],
-                    file_name=m["filename"],
-                    mime=m["mime"],
-                    key=f"dl_{mode}_{i}",
-                    use_container_width=True,
-                )
 
-try:
-    submitted = st.chat_input(
-        f"Ask NEXORA ({mode})...",
-        accept_file="multiple",
-        file_type=["png", "jpg", "jpeg", "webp", "pdf", "zip", "csv", "txt", "md"],
-        key=f"chat_in_{mode}",
-    )
-    prompt_text = submitted.text if submitted is not None else None
-    files = list(submitted.files) if submitted is not None else []
-except TypeError:
-    prompt_text = st.chat_input(f"Ask NEXORA ({mode})...", key=f"chat_in_{mode}")
-    files = []
+submitted = st.chat_input(
+    f"Ask NEXORA ({mode})...",
+    accept_file="multiple",
+    file_type=["png", "jpg", "jpeg", "webp", "pdf", "zip", "csv", "txt", "md"],
+    key=f"mob_in_{mode}",
+)
+prompt_text = submitted.text if submitted is not None else None
+files = list(submitted.files) if submitted is not None else []
 
 if prompt_text is not None or files:
-    files_count = len(files)
-    default_label = "UPI XLS" if mode == "XLS" else f"{mode} request"
-    text = (prompt_text or "").strip() or default_label
-    st.session_state["mobile_chats"][mode].append({"role": "user", "text": text})
+    text = (prompt_text or "").strip() or (f"{pdf_tpl} PDF" if mode == "PDF" else f"{mode} request")
+    st.session_state["mob_chats"][mode].append({"role": "user", "text": text})
 
     if mode == "XLS":
         xlsx_bytes, info = build_upi_xlsx(files)
-        st.session_state["mobile_chats"][mode].append({
+        st.session_state["mob_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("XLS", files_count, info, prompt=text),
+            "tick": f"Packed {info['embedded']} screenshots across {info['dates']} dates.",
             "filename": "upi_transactions.xlsx",
             "bytes": xlsx_bytes if info["embedded"] else None,
             "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         })
     elif mode == "DOC":
         doc_bytes, hits_count = build_doc_bytes(text, files)
-        st.session_state["mobile_chats"][mode].append({
+        st.session_state["mob_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("DOC", files_count, prompt=text, hits_count=hits_count),
+            "tick": f"DOC ready ({hits_count} sources).",
             "filename": "nexora_brief.docx",
             "bytes": doc_bytes,
             "mime": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         })
     else:
-        pdf_bytes, hits_count = build_pdf_bytes(text, files)
-        st.session_state["mobile_chats"][mode].append({
+        pdf_bytes, hits_count = build_pdf_bytes(text, files, template=pdf_tpl)
+        st.session_state["mob_chats"][mode].append({
             "role": "assistant",
-            "tick": talkative_tick("PDF", files_count, prompt=text, hits_count=hits_count),
-            "filename": "nexora_brief.pdf",
+            "tick": f"{pdf_tpl} PDF ready ({hits_count} sources).",
+            "filename": "nexora_deck.pdf",
             "bytes": pdf_bytes,
             "mime": "application/pdf",
         })
-
     st.rerun()
