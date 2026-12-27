@@ -621,11 +621,23 @@ def _bg_css(filename: str = BG_FILENAME) -> str:
     <style>
     .stApp {{
         background:
-            linear-gradient(180deg, rgba(9, 13, 22, 0.78) 0%, rgba(9, 13, 22, 0.90) 100%),
+            linear-gradient(180deg, rgba(9, 13, 22, 0.80) 0%, rgba(9, 13, 22, 0.92) 100%),
             url("data:image/jpeg;base64,{b64}") center / cover no-repeat fixed !important;
     }}
     </style>
     """
+
+
+def _quick_chat_reply(mode: str, prompt: str) -> str:
+    q = (prompt or "").strip().lower()
+    if any(k in q for k in ("hi", "hello", "hey", "yo")):
+        return f"Hey! You're in {mode} mode. Drop files with the paperclip or ask for a topic brief."
+    if "help" in q or "what can you do" in q:
+        return "XLS packs UPI screenshots/PDFs into Excel by date; DOC and PDF build structured briefs with charts and sources."
+    if mode == "XLS":
+        return "Attach UPI images, a ZIP, or a PDF in XLS mode and I'll pack them into upi_transactions.xlsx."
+    topic, sections_count = _parse_doc_request(prompt, default_sections=6, max_sections=24)
+    return f"Switch to {mode} mode or ask for a {mode.lower()} on “{topic}” ({sections_count} sections)."
 
 
 st.set_page_config(
@@ -651,8 +663,8 @@ st.markdown(
     """
     <style>
     .block-container {
-        max-width: 960px !important;
-        padding: 1.25rem 2rem 6.5rem 2rem !important;
+        max-width: clamp(340px, 88vw, 960px) !important;
+        padding: clamp(0.8rem, 2vw, 1.4rem) clamp(0.9rem, 3vw, 2.2rem) 6.5rem clamp(0.9rem, 3vw, 2.2rem) !important;
         margin: 0 auto !important;
     }
     header[data-testid="stHeader"] {
@@ -666,7 +678,9 @@ st.markdown(
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 0.55rem 0.25rem 0.95rem 0.25rem;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        padding: 0.55rem 0.1rem 0.9rem 0.1rem;
         border-bottom: 1px solid rgba(255, 255, 255, 0.14);
         margin-bottom: 0.9rem;
     }
@@ -677,11 +691,11 @@ st.markdown(
         font-weight: 700;
         letter-spacing: 0.2em;
         color: #F8FAFC;
-        font-size: 1.25rem;
+        font-size: clamp(1.05rem, 2vw, 1.28rem);
     }
     .nex-pill {
         letter-spacing: 0.08em;
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         padding: 0.22rem 0.75rem;
         border-radius: 999px;
         background: #A8C7FA;
@@ -690,41 +704,56 @@ st.markdown(
     }
     .nex-hello {
         color: #E2E8F0;
-        font-size: 1.35rem;
+        font-size: clamp(1.15rem, 2.2vw, 1.4rem);
         font-weight: 600;
-        padding: 0.35rem 0.2rem 0.85rem 0.2rem;
+        padding: 0.2rem 0 1rem 0;
     }
-    .nex-bubble-u {
-        background: #1D4ED8;
-        color: #FFFFFF;
-        border-radius: 18px;
-        padding: 0.8rem 1.15rem;
-        margin: 0.6rem 0 0.6rem auto;
-        max-width: 78%;
-        font-size: 1rem;
+    .nex-row-u {
+        padding: 0.75rem 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        overflow-wrap: anywhere;
     }
-    .nex-bubble-b {
-        background: #161B26;
-        border: 1px solid rgba(255, 255, 255, 0.16);
+    .nex-row-b {
+        padding: 0.8rem 0 0.8rem 0.95rem;
+        border-left: 2px solid #A8C7FA;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        overflow-wrap: anywhere;
+    }
+    .nex-who-u {
+        font-size: 0.76rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #93C5FD;
+        margin-bottom: 0.25rem;
+    }
+    .nex-who-b {
+        font-size: 0.76rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #A8C7FA;
+        margin-bottom: 0.25rem;
+    }
+    .nex-text-u {
         color: #F8FAFC;
-        border-radius: 18px;
-        padding: 0.85rem 1.15rem;
-        margin: 0.6rem auto 0.6rem 0;
-        max-width: 86%;
+        font-size: 1rem;
+        line-height: 1.55;
     }
-    .nex-tick {
-        font-size: 0.95rem;
-        color: #CBD5E1;
+    .nex-text-b {
+        color: #E2E8F0;
+        font-size: 0.98rem;
+        line-height: 1.6;
     }
     .stButton > button, .stDownloadButton > button {
-        background: #1E2433 !important;
+        background: rgba(30, 36, 51, 0.92) !important;
         color: #F8FAFC !important;
         border: 1px solid rgba(255, 255, 255, 0.22) !important;
         border-radius: 12px !important;
         font-weight: 600 !important;
     }
     div[data-testid="stChatInput"] {
-        max-width: 960px !important;
+        max-width: clamp(340px, 88vw, 960px) !important;
         margin: 0 auto !important;
         background: #181C26 !important;
         border: 1px solid rgba(255, 255, 255, 0.24) !important;
@@ -767,27 +796,40 @@ if st.session_state["settings_notice"]:
     st.info("Settings placeholder - nothing wired yet.")
 
 if not messages:
-    st.caption(f"{mode} mode ready. Use the paperclip in the bar below to attach files.")
+    st.markdown(
+        f'<div class="nex-row-b">'
+        f'<div class="nex-who-b">NEXORA</div>'
+        f'<div class="nex-text-b">{escape(mode)} mode is ready. Attach files with the paperclip below or type a message.</div>'
+        f'</div>',
+        unsafe_allow_html=True,
+    )
 else:
     for i, m in enumerate(messages):
         if m["role"] == "user":
-            st.markdown(f'<div class="nex-bubble-u">{escape(m["text"])}</div>', unsafe_allow_html=True)
+            st.markdown(
+                f'<div class="nex-row-u">'
+                f'<div class="nex-who-u">User</div>'
+                f'<div class="nex-text-u">{escape(m["text"])}</div>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
         else:
             st.markdown(
-                f'<div class="nex-bubble-b"><div class="nex-tick">{escape(m["tick"])}</div></div>',
+                f'<div class="nex-row-b">'
+                f'<div class="nex-who-b">NEXORA</div>'
+                f'<div class="nex-text-b">{escape(m["tick"])}</div>'
+                f'</div>',
                 unsafe_allow_html=True,
             )
             if m.get("bytes"):
-                _, btn_col, _ = st.columns([0.1, 0.8, 0.1])
-                with btn_col:
-                    st.download_button(
-                        f"Download {m['filename']}",
-                        data=m["bytes"],
-                        file_name=m["filename"],
-                        mime=m["mime"],
-                        key=f"dl_pc_{mode}_{i}",
-                        use_container_width=True,
-                    )
+                st.download_button(
+                    f"Download {m['filename']}",
+                    data=m["bytes"],
+                    file_name=m["filename"],
+                    mime=m["mime"],
+                    key=f"dl_pc_{mode}_{i}",
+                    use_container_width=True,
+                )
 
 try:
     submitted = st.chat_input(
@@ -809,14 +851,18 @@ if prompt_text is not None or files:
     st.session_state["pc_chats"][mode].append({"role": "user", "text": text})
 
     if mode == "XLS":
-        xlsx_bytes, info = build_upi_xlsx(files)
-        st.session_state["pc_chats"][mode].append({
-            "role": "assistant",
-            "tick": talkative_tick("XLS", files_count, info, prompt=text),
-            "filename": "upi_transactions.xlsx",
-            "bytes": xlsx_bytes if info["embedded"] else None,
-            "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        })
+        if files_count == 0 and (prompt_text or "").strip():
+            reply = _quick_chat_reply("XLS", text)
+            st.session_state["pc_chats"][mode].append({"role": "assistant", "tick": reply})
+        else:
+            xlsx_bytes, info = build_upi_xlsx(files)
+            st.session_state["pc_chats"][mode].append({
+                "role": "assistant",
+                "tick": talkative_tick("XLS", files_count, info, prompt=text),
+                "filename": "upi_transactions.xlsx",
+                "bytes": xlsx_bytes if info["embedded"] else None,
+                "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            })
     elif mode == "DOC":
         doc_bytes, hits_count = build_doc_bytes(text, files)
         st.session_state["pc_chats"][mode].append({
