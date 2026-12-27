@@ -616,13 +616,15 @@ def _bg_css(filename: str = BG_FILENAME) -> str:
     path = Path(__file__).resolve().parent / filename
     if not path.exists():
         return ""
+    ext = path.suffix.lower().lstrip(".")
+    mime = "image/png" if ext == "png" else ("image/webp" if ext == "webp" else "image/jpeg")
     b64 = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"""
     <style>
     .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
         background:
-            linear-gradient(180deg, rgba(9, 13, 22, 0.55) 0%, rgba(9, 13, 22, 0.68) 100%),
-            url("data:image/jpeg;base64,{b64}") center / cover no-repeat fixed !important;
+            linear-gradient(180deg, rgba(9, 13, 22, 0.28) 0%, rgba(9, 13, 22, 0.45) 100%),
+            url("data:{mime};base64,{b64}") center / cover no-repeat fixed !important;
     }}
     </style>
     """
@@ -681,7 +683,7 @@ st.markdown(
         gap: 0.75rem;
         flex-wrap: wrap;
         padding: 0.55rem 0.1rem 0.9rem 0.1rem;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.18);
         margin-bottom: 0.9rem;
     }
     .nex-brand {
@@ -692,6 +694,7 @@ st.markdown(
         letter-spacing: 0.2em;
         color: #F8FAFC;
         font-size: clamp(1.05rem, 2vw, 1.28rem);
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
     }
     .nex-pill {
         letter-spacing: 0.08em;
@@ -703,10 +706,11 @@ st.markdown(
         font-weight: 700;
     }
     .nex-hello {
-        color: #E2E8F0;
+        color: #F8FAFC;
         font-size: clamp(1.15rem, 2.2vw, 1.4rem);
         font-weight: 600;
         padding: 0.2rem 0 1rem 0;
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
     }
     .nex-row-u {
         padding: 0.75rem 0.95rem 0.75rem 0;
@@ -714,7 +718,7 @@ st.markdown(
         max-width: 68%;
         text-align: right;
         border-right: 2px solid #60A5FA;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.10);
         overflow-wrap: anywhere;
     }
     .nex-row-b {
@@ -723,7 +727,7 @@ st.markdown(
         max-width: 82%;
         text-align: left;
         border-left: 2px solid #A8C7FA;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.10);
         overflow-wrap: anywhere;
     }
     .nex-who-u {
@@ -733,6 +737,7 @@ st.markdown(
         text-transform: uppercase;
         color: #93C5FD;
         margin-bottom: 0.25rem;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
     }
     .nex-who-b {
         font-size: 0.76rem;
@@ -741,16 +746,19 @@ st.markdown(
         text-transform: uppercase;
         color: #A8C7FA;
         margin-bottom: 0.25rem;
+        text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
     }
     .nex-text-u {
         color: #F8FAFC;
         font-size: 1rem;
         line-height: 1.55;
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
     }
     .nex-text-b {
-        color: #E2E8F0;
+        color: #F1F5F9;
         font-size: 0.98rem;
         line-height: 1.6;
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
     }
     @media (max-width: 640px) {
         .nex-row-u, .nex-row-b {
@@ -758,9 +766,9 @@ st.markdown(
         }
     }
     .stButton > button, .stDownloadButton > button {
-        background: rgba(30, 36, 51, 0.82) !important;
+        background: rgba(30, 36, 51, 0.80) !important;
         color: #F8FAFC !important;
-        border: 1px solid rgba(255, 255, 255, 0.22) !important;
+        border: 1px solid rgba(255, 255, 255, 0.24) !important;
         border-radius: 12px !important;
         font-weight: 600 !important;
     }
@@ -775,9 +783,8 @@ st.markdown(
     div[data-testid="stChatInput"] {
         max-width: clamp(340px, 88vw, 960px) !important;
         margin: 0 auto !important;
-        background: rgba(15, 23, 42, 0.35) !important;
-        backdrop-filter: blur(8px) !important;
-        border: 1px solid rgba(255, 255, 255, 0.26) !important;
+        background: rgba(15, 23, 42, 0.28) !important;
+        border: 1px solid rgba(255, 255, 255, 0.30) !important;
         border-radius: 24px !important;
     }
     div[data-testid="stChatInput"] textarea {
@@ -807,7 +814,7 @@ with st.sidebar:
 st.markdown(
     f'<div class="nex-hdr">'
     f'<div class="nex-brand"><span>NEXORA</span><span class="nex-pill">{mode}</span></div>'
-    f'<span style="color:#CBD5E1;font-size:0.88rem;">Desktop Workspace</span>'
+    f'<span style="color:#E2E8F0;font-size:0.88rem;text-shadow:0 1px 4px rgba(0,0,0,0.45);">Desktop Workspace</span>'
     f'</div>',
     unsafe_allow_html=True,
 )
