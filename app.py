@@ -619,9 +619,9 @@ def _bg_css(filename: str = BG_FILENAME) -> str:
     b64 = base64.b64encode(path.read_bytes()).decode("ascii")
     return f"""
     <style>
-    .stApp {{
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stMain"] {{
         background:
-            linear-gradient(180deg, rgba(9, 13, 22, 0.80) 0%, rgba(9, 13, 22, 0.92) 100%),
+            linear-gradient(180deg, rgba(9, 13, 22, 0.55) 0%, rgba(9, 13, 22, 0.68) 100%),
             url("data:image/jpeg;base64,{b64}") center / cover no-repeat fixed !important;
     }}
     </style>
@@ -671,7 +671,7 @@ st.markdown(
         background: transparent !important;
     }
     section[data-testid="stSidebar"] {
-        background: rgba(13, 18, 29, 0.94) !important;
+        background: rgba(13, 18, 29, 0.88) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.12) !important;
     }
     .nex-hdr {
@@ -758,21 +758,31 @@ st.markdown(
         }
     }
     .stButton > button, .stDownloadButton > button {
-        background: rgba(30, 36, 51, 0.92) !important;
+        background: rgba(30, 36, 51, 0.82) !important;
         color: #F8FAFC !important;
         border: 1px solid rgba(255, 255, 255, 0.22) !important;
         border-radius: 12px !important;
         font-weight: 600 !important;
     }
+    div[data-testid="stBottom"],
+    div[data-testid="stBottom"] > div,
+    div[data-testid="stBottom"] > div > div,
+    div[data-testid="stChatInputContainer"] {
+        background: transparent !important;
+        background-color: transparent !important;
+        box-shadow: none !important;
+    }
     div[data-testid="stChatInput"] {
         max-width: clamp(340px, 88vw, 960px) !important;
         margin: 0 auto !important;
-        background: #181C26 !important;
-        border: 1px solid rgba(255, 255, 255, 0.24) !important;
+        background: rgba(15, 23, 42, 0.35) !important;
+        backdrop-filter: blur(8px) !important;
+        border: 1px solid rgba(255, 255, 255, 0.26) !important;
         border-radius: 24px !important;
     }
     div[data-testid="stChatInput"] textarea {
         color: #F8FAFC !important;
+        background: transparent !important;
     }
     </style>
     """,
