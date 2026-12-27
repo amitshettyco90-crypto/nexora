@@ -21,7 +21,6 @@ from PIL import Image, ImageDraw, ImageOps
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.lib.units import inch
 from reportlab.pdfgen import canvas as rl_canvas
 from reportlab.platypus import (
     BaseDocTemplate,
@@ -443,7 +442,7 @@ def _fetch_topic_extracts(topic: str, limit: int = 4) -> list[dict[str, str]]:
             summary = _clean_text(item.get("snippet", ""))
             try:
                 sdata = _fetch_json(
-                    f"https://en.wikipedia.org/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles={urllib.parse.quote(title)}&format=json"
+                    f"https://en.wikipedia.org/w/api.php?action=query&prop=extracts&exintro=1&explaintext=1&titles={urllib.parse.quote(title)}&format=json"
                 )
                 for p in sdata.get("query", {}).get("pages", {}).values():
                     ext = _clean_text(p.get("extract", ""))
@@ -752,7 +751,12 @@ def _bg_css(filename: str = BG_FILENAME) -> str:
     """
 
 
-st.set_page_config(page_title="NEXORA", page_icon="✦", layout="centered")
+st.set_page_config(
+    page_title="NEXORA",
+    page_icon="✦",
+    layout="centered",
+    initial_sidebar_state="collapsed",
+)
 
 if "mob_mode" not in st.session_state:
     st.session_state["mob_mode"] = "XLS"
@@ -760,6 +764,8 @@ if "mob_pdf_tpl" not in st.session_state:
     st.session_state["mob_pdf_tpl"] = "Report Deck"
 if "mob_chats" not in st.session_state:
     st.session_state["mob_chats"] = {m: [] for m in MODES}
+if "mob_settings_notice" not in st.session_state:
+    st.session_state["mob_settings_notice"] = False
 
 mode = st.session_state["mob_mode"]
 pdf_tpl = st.session_state["mob_pdf_tpl"]
@@ -774,7 +780,22 @@ st.markdown(
         padding: 0.75rem 1rem 6.5rem 1rem !important;
         margin: 0 auto !important;
     }
-    header[data-testid="stHeader"] { background: transparent !important; }
+    header[data-testid="stHeader"] {
+        background: transparent !important;
+    }
+    section[data-testid="stSidebar"] {
+        background: rgba(13, 18, 29, 0.94) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
+    }
+    /* Keep the 3 mode buttons in a single horizontal row on mobile */
+    div[data-testid="stHorizontalBlock"] {
+        flex-wrap: nowrap !important;
+        gap: 0.45rem !important;
+    }
+    div[data-testid="stHorizontalBlock"] > div[data-testid="stColumn"] {
+        min-width: 0 !important;
+        flex: 1 1 0 !important;
+    }
     .nex-hdr {
         display: flex;
         align-items: center;
@@ -844,6 +865,26 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+with st.sidebar:
+    st.markdown("### NEXORA")
+    side_choice = st.radio("Chat thread", MODES, index=MODES.index(mode))
+    if side_choice != mode:
+        st.session_state["mob_mode"] = side_choice
+        st.rerun()
+    if side_choice == "PDF":
+        side_tpl = st.selectbox("PDF Layout", PDF_TEMPLATES, index=PDF_TEMPLATES.index(pdf_tpl), key="side_pdf_tpl")
+        if side_tpl != pdf_tpl:
+            st.session_state["mob_pdf_tpl"] = side_tpl
+            st.rerun()
+    st.divider()
+    if st.button("Clear current chat", use_container_width=True, key="mob_clear"):
+        st.session_state["mob_chats"][mode] = []
+        st.rerun()
+    if st.button("Settings", use_container_width=True, key="mob_settings"):
+        st.session_state["mob_settings_notice"] = not st.session_state["mob_settings_notice"]
+    if st.session_state["mob_settings_notice"]:
+        st.caption("Settings placeholder - nothing wired yet.")
+
 st.markdown(
     f'<div class="nex-hdr">'
     f'<div class="nex-brand">NEXORA <span class="nex-pill">{mode}</span></div>'
@@ -859,10 +900,13 @@ for idx, m in enumerate(MODES):
         st.rerun()
 
 if mode == "PDF":
-    picked = st.selectbox("PDF Layout", PDF_TEMPLATES, index=PDF_TEMPLATES.index(pdf_tpl))
+    picked = st.selectbox("PDF Layout", PDF_TEMPLATES, index=PDF_TEMPLATES.index(pdf_tpl), key="main_pdf_tpl")
     if picked != pdf_tpl:
         st.session_state["mob_pdf_tpl"] = picked
         pdf_tpl = picked
+
+if st.session_state["mob_settings_notice"]:
+    st.info("Settings placeholder - nothing wired yet.")
 
 if not messages:
     st.markdown(
