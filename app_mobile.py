@@ -561,17 +561,17 @@ def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[
 
     styles = getSampleStyleSheet()
     h1 = ParagraphStyle(
-        "DeckH1", parent=styles["Heading1"],
+        name="DeckH1", parent=styles["Heading1"],
         fontName="Times-Bold", fontSize=24, leading=29,
         textColor=colors.HexColor("#0F172A"), spaceAfter=6,
     )
     body = ParagraphStyle(
-        "DeckBody", parent=styles["BodyText"],
+        name="DeckBody", parent=styles["BodyText"],
         fontName="Helvetica", fontSize=10.3, leading=15.5,
         textColor=colors.HexColor("#1E293B"), spaceAfter=8,
     )
     quote_s = ParagraphStyle(
-        "DeckQuote", parent=styles["BodyText"],
+        name="DeckQuote", parent=styles["BodyText"],
         fontName="Times-Italic", fontSize=13, leading=18.5,
         textColor=colors.HexColor("#0F172A"), alignment=1,
     )
@@ -582,7 +582,7 @@ def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[
         story = [
             Paragraph(
                 escape(topic.upper()),
-                ParagraphStyle("CVName", fontName="Times-Bold", fontSize=22, alignment=1, textColor=colors.HexColor("#0F172A")),
+                ParagraphStyle(name="CVName", fontName="Times-Bold", fontSize=22, alignment=1, textColor=colors.HexColor("#0F172A")),
             ),
             Spacer(1, 8),
             HRFlowable(width="100%", thickness=1.2, color=colors.HexColor("#0F766E"), spaceAfter=12),
@@ -591,7 +591,7 @@ def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[
             sec_t, overview, takeaway, _ = _DECK_SECTIONS[i]
             story.append(Paragraph(
                 escape(sec_t.upper()),
-                ParagraphStyle("CVSec", fontName="Helvetica-Bold", fontSize=11, textColor=colors.HexColor("#0F766E"), spaceBefore=8, spaceAfter=4),
+                ParagraphStyle(name="CVSec", fontName="Helvetica-Bold", fontSize=11, textColor=colors.HexColor("#0F766E"), spaceBefore=8, spaceAfter=4),
             ))
             story.append(Paragraph(escape(hits[i % len(hits)]["summary"] if hits else overview), body))
             story.append(Paragraph(escape(f"- {takeaway}"), body))
@@ -602,10 +602,10 @@ def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[
         doc = BaseDocTemplate(buf, pagesize=A4, leftMargin=52, rightMargin=52, topMargin=64, bottomMargin=64)
         doc.addPageTemplates([PageTemplate(id="letter", frames=[Frame(52, 64, w - 104, h - 128, id="normal")])])
         story = [
-            Paragraph("NEXORA STUDIO", ParagraphStyle("LBrand", fontName="Helvetica-Bold", fontSize=18, textColor=colors.HexColor("#334155"))),
+            Paragraph("NEXORA STUDIO", ParagraphStyle(name="LBrand", fontName="Helvetica-Bold", fontSize=18, textColor=colors.HexColor("#334155"))),
             Paragraph(
                 datetime.now().strftime("%B %d, %Y"),
-                ParagraphStyle("LDate", fontName="Helvetica", fontSize=9.5, textColor=colors.HexColor("#64748B"), spaceAfter=18),
+                ParagraphStyle(name="LDate", fontName="Helvetica", fontSize=9.5, textColor=colors.HexColor("#64748B"), spaceAfter=18),
             ),
             Paragraph(escape(topic), h1),
             Spacer(1, 8),
@@ -625,24 +625,39 @@ def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[
         PageTemplate(id="back", frames=[Frame(margin_x, 56, content_w, h - 110, id="k")], onPage=lambda c, _d: setattr(c, "_nex_template", "back")),
     ])
 
+    def _after_flowable(flowable):
+        if isinstance(flowable, Paragraph) and flowable.style.name == "DeckH1":
+            doc.notify("TOCEntry", (0, flowable.getPlainText(), doc.page))
+
+    doc.afterFlowable = _after_flowable
+
     toc = TableOfContents()
     toc.levelStyles = [
-        ParagraphStyle(fontName="Helvetica", fontSize=11, leftIndent=0, firstLineIndent=0, spaceBefore=6, leading=15, textColor=colors.HexColor("#0F172A")),
+        ParagraphStyle(
+            name="DeckTOC0",
+            fontName="Helvetica",
+            fontSize=11,
+            leftIndent=0,
+            firstLineIndent=0,
+            spaceBefore=6,
+            leading=15,
+            textColor=colors.HexColor("#0F172A"),
+        ),
     ]
 
     story = [
         NextPageTemplate("cover"),
         Spacer(1, 36),
-        Paragraph("<font color='#60A5FA'><b>N</b></font>  <font color='#FFFFFF'><b>NEXORA</b></font>", ParagraphStyle("CHdr", fontName="Helvetica-Bold", fontSize=22, textColor=colors.white)),
-        Paragraph("<font color='#94A3B8'>Explore. Analyse. Innovate.</font>", ParagraphStyle("CSub", fontName="Helvetica", fontSize=10.5, spaceAfter=72)),
-        Paragraph(escape(topic), ParagraphStyle("CTitle", fontName="Times-Bold", fontSize=38, leading=44, textColor=colors.white, spaceAfter=14)),
-        Paragraph("<i>Innovation. Discovery. A Greater Tomorrow.</i>", ParagraphStyle("CTag", fontName="Times-Italic", fontSize=14, textColor=colors.HexColor("#BAE6FD"), spaceAfter=140)),
+        Paragraph("<font color='#60A5FA'><b>N</b></font>  <font color='#FFFFFF'><b>NEXORA</b></font>", ParagraphStyle(name="CHdr", fontName="Helvetica-Bold", fontSize=22, textColor=colors.white)),
+        Paragraph("<font color='#94A3B8'>Explore. Analyse. Innovate.</font>", ParagraphStyle(name="CSub", fontName="Helvetica", fontSize=10.5, spaceAfter=72)),
+        Paragraph(escape(topic), ParagraphStyle(name="CTitle", fontName="Times-Bold", fontSize=38, leading=44, textColor=colors.white, spaceAfter=14)),
+        Paragraph("<i>Innovation. Discovery. A Greater Tomorrow.</i>", ParagraphStyle(name="CTag", fontName="Times-Italic", fontSize=14, textColor=colors.HexColor("#BAE6FD"), spaceAfter=140)),
         HRFlowable(width="22%", thickness=2, color=colors.HexColor("#60A5FA"), hAlign="LEFT", spaceAfter=18),
-        Paragraph("<b>Prepared By:</b> NEXORA Research Division", ParagraphStyle("CMeta", fontName="Helvetica", fontSize=10, textColor=colors.HexColor("#E2E8F0"), spaceAfter=4)),
-        Paragraph(f"<b>Date:</b> {datetime.now().strftime('%B %Y')}", ParagraphStyle("CMeta2", fontName="Helvetica", fontSize=10, textColor=colors.HexColor("#E2E8F0"))),
+        Paragraph("<b>Prepared By:</b> NEXORA Research Division", ParagraphStyle(name="CMeta", fontName="Helvetica", fontSize=10, textColor=colors.HexColor("#E2E8F0"), spaceAfter=4)),
+        Paragraph(f"<b>Date:</b> {datetime.now().strftime('%B %Y')}", ParagraphStyle(name="CMeta2", fontName="Helvetica", fontSize=10, textColor=colors.HexColor("#E2E8F0"))),
         PageBreak(),
         NextPageTemplate("toc"),
-        Paragraph("Table of Contents", h1),
+        Paragraph("Table of Contents", ParagraphStyle(name="TOCHdr", parent=h1, spaceAfter=6)),
         HRFlowable(width="100%", thickness=1.2, color=colors.HexColor("#1D4ED8"), spaceAfter=16),
         toc,
         Spacer(1, 24),
@@ -707,7 +722,7 @@ def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[
 
     if hits:
         story.append(PageBreak())
-        story.append(Paragraph("References", h1))
+        story.append(Paragraph("References", ParagraphStyle(name="RefHdr", parent=h1, spaceAfter=6)))
         story.append(HRFlowable(width="100%", thickness=1.2, color=colors.HexColor("#1D4ED8"), spaceAfter=12))
         ref_rows = [["#", "Source", "URL"]] + [[str(idx), h_item["title"], h_item["url"]] for idx, h_item in enumerate(hits, 1)]
         rtbl = Table(ref_rows, colWidths=[34, 175, content_w - 209], repeatRows=1)
@@ -724,10 +739,10 @@ def build_pdf_bytes(prompt: str, files, template: str = "Report Deck") -> tuple[
     story.append(NextPageTemplate("back"))
     story.append(PageBreak())
     story.append(Spacer(1, 130))
-    story.append(Paragraph("<font color='#60A5FA'><b>N</b></font>  <font color='#FFFFFF'><b>NEXORA</b></font>", ParagraphStyle("BHdr", fontName="Helvetica-Bold", fontSize=28, alignment=1)))
-    story.append(Paragraph("Explore. Analyse. Innovate.", ParagraphStyle("BSub", fontName="Helvetica", fontSize=11, alignment=1, textColor=colors.HexColor("#CBD5E1"), spaceAfter=48)))
-    story.append(Paragraph("Thank You", ParagraphStyle("BThk", fontName="Times-Italic", fontSize=34, alignment=1, textColor=colors.white, spaceAfter=10)))
-    story.append(Paragraph("For being a part of our journey.", ParagraphStyle("BNote", fontName="Helvetica", fontSize=10.5, alignment=1, textColor=colors.HexColor("#94A3B8"))))
+    story.append(Paragraph("<font color='#60A5FA'><b>N</b></font>  <font color='#FFFFFF'><b>NEXORA</b></font>", ParagraphStyle(name="BHdr", fontName="Helvetica-Bold", fontSize=28, alignment=1)))
+    story.append(Paragraph("Explore. Analyse. Innovate.", ParagraphStyle(name="BSub", fontName="Helvetica", fontSize=11, alignment=1, textColor=colors.HexColor("#CBD5E1"), spaceAfter=48)))
+    story.append(Paragraph("Thank You", ParagraphStyle(name="BThk", fontName="Times-Italic", fontSize=34, alignment=1, textColor=colors.white, spaceAfter=10)))
+    story.append(Paragraph("For being a part of our journey.", ParagraphStyle(name="BNote", fontName="Helvetica", fontSize=10.5, alignment=1, textColor=colors.HexColor("#94A3B8"))))
 
     doc.multiBuild(story, canvasmaker=_DeckCanvas)
     return buf.getvalue(), len(hits)
@@ -787,7 +802,6 @@ st.markdown(
         background: rgba(13, 18, 29, 0.94) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
     }
-    /* Keep the 3 mode buttons in a single horizontal row on mobile */
     div[data-testid="stHorizontalBlock"] {
         flex-wrap: nowrap !important;
         gap: 0.45rem !important;
