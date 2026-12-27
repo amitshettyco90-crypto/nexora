@@ -664,50 +664,71 @@ st.markdown(_bg_css(), unsafe_allow_html=True)
 st.markdown(
     """
     <style>
+    [data-testid="stMainBlockContainer"] {
+        max-width: 100% !important;
+        padding: 0.6rem 0 6.5rem 0 !important;
+    }
     .block-container {
-        max-width: clamp(340px, 88vw, 960px) !important;
-        padding: clamp(0.8rem, 2vw, 1.4rem) clamp(0.9rem, 3vw, 2.2rem) 6.5rem clamp(0.9rem, 3vw, 2.2rem) !important;
-        margin: 0 auto !important;
+        max-width: 100% !important;
+        padding-left: 0 !important;
+        padding-right: 0 !important;
     }
     header[data-testid="stHeader"] {
         background: transparent !important;
     }
     section[data-testid="stSidebar"] {
         background: rgba(13, 18, 29, 0.88) !important;
-        border-right: 1px solid rgba(255, 255, 255, 0.12) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.14) !important;
     }
     .nex-hdr {
+        width: 100%;
         display: flex;
-        align-items: center;
+        align-items: flex-end;
         justify-content: space-between;
-        gap: 0.75rem;
-        flex-wrap: wrap;
-        padding: 0.55rem 0.1rem 0.9rem 0.1rem;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.18);
-        margin-bottom: 0.9rem;
+        gap: 1rem;
+        padding: 0.45rem 2.2rem 0.85rem 2rem;
+        border-bottom: 1.5px solid rgba(255, 255, 255, 0.24);
+        margin-bottom: 1.1rem;
     }
     .nex-brand {
         display: flex;
         align-items: center;
-        gap: 0.7rem;
-        font-weight: 700;
-        letter-spacing: 0.2em;
+        gap: 0.9rem;
+        font-weight: 800;
+        letter-spacing: 0.24em;
         color: #F8FAFC;
-        font-size: clamp(1.05rem, 2vw, 1.28rem);
-        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+        font-size: clamp(1.9rem, 3.6vw, 2.85rem);
+        line-height: 1.05;
+        text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
     }
     .nex-pill {
-        letter-spacing: 0.08em;
-        font-size: 0.76rem;
-        padding: 0.22rem 0.75rem;
+        letter-spacing: 0.09em;
+        font-size: 0.85rem;
+        padding: 0.28rem 0.85rem;
         border-radius: 999px;
         background: #A8C7FA;
         color: #0B1120;
         font-weight: 700;
+        vertical-align: middle;
+    }
+    .nex-workspace-label {
+        color: #E2E8F0;
+        font-size: clamp(0.95rem, 1.3vw, 1.1rem);
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        white-space: nowrap;
+        padding-bottom: 0.25rem;
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
+    }
+    .nex-body {
+        max-width: clamp(340px, 88vw, 960px);
+        margin: 0 auto;
+        padding: 0 clamp(0.9rem, 3vw, 2.2rem);
     }
     .nex-hello {
         color: #F8FAFC;
-        font-size: clamp(1.15rem, 2.2vw, 1.4rem);
+        font-size: clamp(1.2rem, 2.2vw, 1.45rem);
         font-weight: 600;
         padding: 0.2rem 0 1rem 0;
         text-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
@@ -761,6 +782,9 @@ st.markdown(
         text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
     }
     @media (max-width: 640px) {
+        .nex-hdr {
+            padding: 0.45rem 1rem 0.75rem 1rem;
+        }
         .nex-row-u, .nex-row-b {
             max-width: 92%;
         }
@@ -814,11 +838,12 @@ with st.sidebar:
 st.markdown(
     f'<div class="nex-hdr">'
     f'<div class="nex-brand"><span>NEXORA</span><span class="nex-pill">{mode}</span></div>'
-    f'<span style="color:#E2E8F0;font-size:0.88rem;text-shadow:0 1px 4px rgba(0,0,0,0.45);">Desktop Workspace</span>'
+    f'<span class="nex-workspace-label">Desktop Workspace</span>'
     f'</div>',
     unsafe_allow_html=True,
 )
 
+st.markdown('<div class="nex-body">', unsafe_allow_html=True)
 st.markdown('<div class="nex-hello">Hello User</div>', unsafe_allow_html=True)
 
 if st.session_state["settings_notice"]:
@@ -859,6 +884,8 @@ else:
                     key=f"dl_pc_{mode}_{i}",
                     use_container_width=True,
                 )
+
+st.markdown("</div>", unsafe_allow_html=True)
 
 try:
     submitted = st.chat_input(
@@ -912,3 +939,4 @@ if prompt_text is not None or files:
         })
 
     st.rerun()
+    
